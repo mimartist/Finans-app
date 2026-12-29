@@ -1363,7 +1363,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 </div>
                 <div role="img" aria-label="Önümüzdeki 24 ayın nakit bakiyesi" className="flex items-end gap-[3px] h-[140px] mt-[18px] pb-1" style={{ borderBottom: '1px solid var(--border)' }}>
                   {series.map((v, i) => (
-                    <div key={i} className="v2-col" style={{ height: v > 0 ? Math.max(4, Math.round(v / maxV * 130)) : 4, background: v > 1000000 ? '#0f766e' : v > 0 ? '#e0a458' : '#d1453b' }} />
+                    <div key={i} className="v2-col" style={{ height: v > 0 ? Math.max(4, Math.round(v / maxV * 130)) : 4, backgroundColor: v > 1000000 ? '#0f766e' : v > 0 ? '#e0a458' : '#d1453b' }} />
                   ))}
                 </div>
                 <div className="flex justify-between text-[11px] mt-1.5" style={{ color: 'var(--muted)' }}>
