@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "dev:mock": "NEXT_PUBLIC_MOCK_DB=true next dev -p 3000",
+    "shots": "NODE_PATH=$(npm root -g) node scripts/screenshots.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.39.0",

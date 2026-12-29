@@ -1,10 +1,17 @@
 import { createClient } from '@supabase/supabase-js'
 
 export const isDemo = process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
+// Tasarım/test modu: gerçek veritabanı yerine lib/mockData.ts (bkz. lib/mockDb.ts)
+export const isMockDb = process.env.NEXT_PUBLIC_MOCK_DB === 'true'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co'
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.placeholder'
-export const supabase = createClient(supabaseUrl, supabaseAnonKey)
+// Koşul derleme anında sabitlenir; canlı derlemede sahte veri pakete girmez.
+const makeClient = () => createClient(supabaseUrl, supabaseAnonKey)
+export const supabase: ReturnType<typeof makeClient> = process.env.NEXT_PUBLIC_MOCK_DB === 'true'
+  ? // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('./mockDb').createMockClient()
+  : makeClient()
 
 // Types
 export type Account = {
