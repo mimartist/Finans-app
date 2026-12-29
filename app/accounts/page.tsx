@@ -344,12 +344,12 @@ export default function AccountsPage() {
   const tabs: { key: Tab; label: string; Icon: any }[] = [
     { key: 'hesaplar', label: 'Hesaplar', Icon: IconWallet },
     { key: 'yatırımlar', label: 'Yatirimlar', Icon: IconTrendUp },
-    { key: 'alacak', label: 'Alacak/Borc', Icon: IconArrowsExchange },
+    { key: 'alacak', label: 'Alacak/Borç', Icon: IconArrowsExchange },
   ]
 
   if (loading) return (
     <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>
-      <div className="text-sm font-medium">Yukleniyor...</div>
+      <div className="text-sm font-medium">Yükleniyor...</div>
     </div>
   )
 
@@ -403,7 +403,7 @@ export default function AccountsPage() {
                   { label: 'TRY', value: fmt(tryTotal), sub: '' },
                   { label: 'EUR', value: fmt(eurTotal, 'EUR'), sub: eurTotal > 0 ? fmt(eurTotal * eurTry) : '' },
                   { label: 'USD', value: fmt(usdTotal, 'USD'), sub: usdTotal > 0 ? fmt(usdTotal * usdTry) : '' },
-                ].map(c => (
+                ].filter(c => c.label !== 'USD' || usdTotal > 0).map(c => (
                   <div key={c.label} className="flex-1 rounded-2xl py-2.5 px-3 text-center"
                     style={{ border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.06)' }}>
                     <div className="text-[9px] font-medium" style={{ color: 'rgba(255,255,255,0.72)' }}>{c.label}</div>
@@ -476,7 +476,9 @@ export default function AccountsPage() {
                       <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 overflow-hidden"
                         style={{ background: colors.bg }}>
                         {logo ? (
-                          <img src={logo} alt={bank} className="w-6 h-6 object-contain" style={{ borderRadius: 4 }} />
+                          <img src={logo} alt="" className="w-6 h-6 object-contain" style={{ borderRadius: 4 }}
+                            // Logo yüklenemezse kırık resim yerine bankanın baş harfi
+                            onError={e => { const el = e.currentTarget; el.style.display = 'none'; el.parentElement?.setAttribute('data-initial', bank.slice(0, 1)) }} />
                         ) : (
                           <IconWallet color={colors.text} size={18} />
                         )}
@@ -793,7 +795,7 @@ export default function AccountsPage() {
                             onClick={e => { e.stopPropagation(); setCollectModal(d); setCollectAmount(String(d.amount)); setCollectAccountId('') }}
                             className="flex-shrink-0 rounded-lg text-[10px] font-bold"
                             style={{ padding: '5px 9px', background: '#059669', color: '#fff', border: 'none', whiteSpace: 'nowrap' }}>
-                            💰 Tahsil
+                            Tahsil
                           </button>
                         </div>
                       </div>
@@ -806,7 +808,7 @@ export default function AccountsPage() {
             {/* Verecekler */}
             {verecekler.length > 0 && (
               <>
-                <div className="mx-5 mb-2 text-xs font-bold" style={{ color: '#e5484d' }}>Borclar</div>
+                <div className="mx-5 mb-2 text-xs font-bold" style={{ color: '#e5484d' }}>Borçlar</div>
                 <div className="flex flex-col gap-2 mx-4 mb-4">
                   {verecekler.map(d => (
                     <div key={d.id} className="tx-item" style={{ cursor: 'pointer' }}>
@@ -855,7 +857,7 @@ export default function AccountsPage() {
                     <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Tür</label>
                     <select value={invForm.type} onChange={e => setInv('type', e.target.value)} className="input">
                       <option value="hisse">Hisse</option><option value="fon">Fon</option><option value="altin">Altin</option>
-                      <option value="doviz">Döviz</option><option value="kripto">Kripto</option><option value="diger">Diger</option>
+                      <option value="doviz">Döviz</option><option value="kripto">Kripto</option><option value="diger">Diğer</option>
                     </select>
                   </div>
                   <div className="flex-1">
@@ -875,9 +877,9 @@ export default function AccountsPage() {
                 </div>
                 {/* Current price */}
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Guncel Fiyat (Birim)</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Güncel Fiyat (Birim)</label>
                   <input value={invForm.current_price} onChange={e => setInv('current_price', e.target.value)} type="number" step="any" className="input mono"
-                    placeholder={editInv?.latest_price ? `Son: ${editInv.latest_price}` : 'Guncel fiyati girin'} />
+                    placeholder={editInv?.latest_price ? `Son: ${editInv.latest_price}` : 'Güncel fiyatı girin'} />
                 </div>
 
                 {/* Live P&L calculation card */}
@@ -900,7 +902,7 @@ export default function AccountsPage() {
                       {curPrice > 0 && (
                         <>
                           <div className="flex justify-between text-[11px] mb-1">
-                            <span style={{ color: 'var(--muted)' }}>Guncel Deger</span>
+                            <span style={{ color: 'var(--muted)' }}>Güncel Değer</span>
                             <span className="mono font-bold">{fmt(currentValue, invForm.currency)}</span>
                           </div>
                           <div style={{ borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6 }} className="flex justify-between text-[11px]">

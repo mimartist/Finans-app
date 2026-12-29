@@ -174,7 +174,7 @@ export default function RecurringPage() {
     return null
   }
 
-  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yukleniyor...</div>
+  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
 
   return (
     <div className="app-layout">
@@ -403,7 +403,7 @@ export default function RecurringPage() {
                         <input value={form.payment_day} onChange={e => set('payment_day', e.target.value)} placeholder="1-31" type="number" min="1" max="31" className="input" />
                       </div>
                       <div className="flex-1">
-                        <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Bitis Tarihi</label>
+                        <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Bitiş Tarihi</label>
                         <input value={form.end_date} onChange={e => set('end_date', e.target.value)} type="date" className="input" placeholder="Opsiyonel" />
                       </div>
                     </div>

@@ -1,4 +1,5 @@
 'use client'
+import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, authHeaders, localDateStr } from '@/lib/supabase'
@@ -169,7 +170,7 @@ export default function InvestmentsPage() {
 
   const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }))
 
-  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yukleniyor...</div>
+  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
 
   return (
     <div className="app-layout">
@@ -205,7 +206,7 @@ export default function InvestmentsPage() {
               <span className="mono font-semibold">{fmt(totalCostTry)}</span>
             </div>
             <div className="flex justify-between text-[12px]">
-              <span style={{ color: 'var(--muted)' }}>Guncel Deger</span>
+              <span style={{ color: 'var(--muted)' }}>Güncel Değer</span>
               <span className="mono font-semibold amt-blue">{fmt(totalValueTry)}</span>
             </div>
             <div className="flex justify-between text-[12px]">
@@ -305,7 +306,7 @@ export default function InvestmentsPage() {
                           <span className="mono font-medium">{fmtPrice(inv.avg_cost || 0, inv.currency)}</span>
                         </div>
                         <div className="flex justify-between items-center">
-                          <span style={{ color: 'var(--muted)' }}>Guncel fiyat</span>
+                          <span style={{ color: 'var(--muted)' }}>Güncel fiyat</span>
                           <div className="flex items-center gap-2">
                             {isEditingPrice ? (
                               <div className="flex items-center gap-1">
@@ -359,7 +360,7 @@ export default function InvestmentsPage() {
                           <span className="mono font-semibold">{fmt(costBasis, inv.currency)}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span style={{ color: 'var(--muted)' }}>Guncel</span>
+                          <span style={{ color: 'var(--muted)' }}>Güncel</span>
                           <span className="mono font-semibold amt-blue">{fmt(currentVal, inv.currency)}</span>
                         </div>
                         <div className="flex justify-between items-center">
@@ -382,10 +383,10 @@ export default function InvestmentsPage() {
                       <div className="flex gap-2">
                         <button onClick={(e) => { e.stopPropagation(); openEdit(inv) }}
                           className="w-9 h-9 rounded-lg flex items-center justify-center text-xs"
-                          style={{ background: 'var(--glass-fill-soft)' }}>✏️</button>
+                          style={{ background: 'var(--glass-fill-soft)' }}><IconEdit size={14} color="var(--primary)" /></button>
                         <button onClick={(e) => { e.stopPropagation(); setDeleteConfirm(inv.id) }}
                           className="w-9 h-9 rounded-lg flex items-center justify-center text-xs"
-                          style={{ background: 'rgba(220,38,38,0.06)' }}>🗑️</button>
+                          style={{ background: 'rgba(220,38,38,0.06)' }}><IconTrash size={14} color="#dc2626" /></button>
                       </div>
                     </div>
                   )}
@@ -426,7 +427,7 @@ export default function InvestmentsPage() {
                     <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Tür</label>
                     <select value={form.type} onChange={e => set('type', e.target.value)} className="input">
                       <option value="hisse">Hisse</option><option value="fon">Fon</option><option value="altin">Altin</option>
-                      <option value="doviz">Döviz</option><option value="kripto">Kripto</option><option value="diger">Diger</option>
+                      <option value="doviz">Döviz</option><option value="kripto">Kripto</option><option value="diger">Diğer</option>
                     </select>
                   </div>
                   <div className="flex-1">

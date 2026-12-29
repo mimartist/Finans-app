@@ -148,7 +148,7 @@ export default function OcrReview({ cardId, transactions, onClose, onSaved }: Pr
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={items.length > 0 && items.every(i => i.selected)}
               onChange={toggleAll} className="w-4 h-4 rounded" style={{ accentColor: '#0d9488' }} />
-            <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>Tumunu sec</span>
+            <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>Tümünü seç</span>
           </label>
           <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
             {selected.length}/{items.length} secili

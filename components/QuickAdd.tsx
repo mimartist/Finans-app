@@ -150,7 +150,7 @@ export default function QuickAdd({ onClose }: Props) {
 
         {/* Header */}
         <div className="flex justify-between items-center mb-5">
-          <div className="text-lg font-bold">Hizli Ekle</div>
+          <div className="text-lg font-bold">Hızlı Ekle</div>
           <button onClick={onClose} className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: 'var(--bg4)' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2.5" strokeLinecap="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />

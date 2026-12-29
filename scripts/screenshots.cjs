@@ -25,7 +25,7 @@ for (const d of devices) {
   page.on('pageerror', e => errors.push(e.message))
   for (const p of pages) {
     await page.goto(BASE + p, { waitUntil: 'networkidle' })
-    await page.waitForTimeout(800)
+    await page.waitForTimeout(1200)
     const file = `${OUT}/${(p === '/' ? 'anasayfa' : p.slice(1).replace(/\//g, '-'))}-${d.name}.png`
     await page.screenshot({ path: file, fullPage: true })
     console.log('✓', file)

@@ -11,6 +11,9 @@ function I({ size = d.size, color = d.color, strokeWidth = d.strokeWidth, childr
   )
 }
 
+export function IconEdit(p: IconProps) { return <I {...p}><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></I> }
+export function IconTrash(p: IconProps) { return <I {...p}><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /></I> }
+
 // Navigation
 export function IconHome(p: IconProps) { return <I {...p}><path d="M3 9.5L12 3l9 6.5V20a1.5 1.5 0 01-1.5 1.5h-3a1 1 0 01-1-1v-4a1 1 0 00-1-1h-2a1 1 0 00-1 1v4a1 1 0 01-1 1h-3A1.5 1.5 0 013 20V9.5z" /></I> }
 export function IconBank(p: IconProps) { return <I {...p}><path d="M3 21h18" /><path d="M3 10h18" /><path d="M12 3l9 7H3z" /><path d="M5 10v8" /><path d="M9 10v8" /><path d="M15 10v8" /><path d="M19 10v8" /></I> }

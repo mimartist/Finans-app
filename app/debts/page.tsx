@@ -1,4 +1,5 @@
 'use client'
+import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, localDateStr } from '@/lib/supabase'
@@ -255,7 +256,7 @@ export default function DebtsPage() {
 
   const set = (k: string, v: any) => setForm(f => ({ ...f, [k]: v }))
 
-  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yukleniyor...</div>
+  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
 
   return (
     <div className="app-layout">
@@ -348,7 +349,7 @@ export default function DebtsPage() {
                             ? { background: 'rgba(251,146,60,0.15)', color: '#f97316', border: '1.5px solid rgba(251,146,60,0.4)' }
                             : { background: 'rgba(5,150,105,0.08)', color: '#059669', border: '1.5px dashed rgba(5,150,105,0.35)' }
                         }>
-                        {paidAmt > 0 ? `${paidPct}%` : '💰'}
+                        {paidAmt > 0 ? `${paidPct}%` : (d.person_name || '?').trim().slice(0, 1).toLocaleUpperCase('tr-TR')}
                       </button>
                     ) : (
                       <div className="text-base flex-shrink-0 w-9 text-center">
@@ -377,7 +378,7 @@ export default function DebtsPage() {
                       </div>
                       {isOverdue && (
                         <div className="text-[10px] mt-0.5 font-medium" style={{ color: '#dc2626' }}>
-                          ⚠️ {overdueDays} gün gecikmis
+                          {overdueDays} gün gecikti
                         </div>
                       )}
                     </div>
@@ -401,7 +402,7 @@ export default function DebtsPage() {
                           border: 'none',
                           whiteSpace: 'nowrap',
                         }}>
-                        {d.type === 'alacak' ? '💰 Tahsil' : '💸 Öde'}
+                        {d.type === 'alacak' ? 'Tahsil' : 'Öde'}
                       </button>
                       <span className="text-[12px] cursor-pointer" onClick={() => { if (!isExpanded) { loadTransactions(d.id) }; setExpandedId(isExpanded ? null : d.id) }}
                         style={{ color: 'var(--muted)', transform: isExpanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }}>›</span>
@@ -472,7 +473,7 @@ export default function DebtsPage() {
                       {/* Transaction Timeline */}
                       {debtTransactions[d.id] && debtTransactions[d.id].length > 0 && (
                         <div className="mb-3">
-                          <div className="text-[10px] font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--muted)' }}>Islem Gecmisi</div>
+                          <div className="text-[10px] font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--muted)' }}>İşlem Geçmişi</div>
                           <div className="relative" style={{ paddingLeft: 16 }}>
                             <div style={{ position: 'absolute', left: 5, top: 4, bottom: 4, width: 2, background: 'var(--border)', borderRadius: 1 }} />
                             {(() => {
@@ -524,7 +525,7 @@ export default function DebtsPage() {
                         </div>
                       )}
                       {loadingTransactions === d.id && (
-                        <div className="text-[11px] mb-3 text-center" style={{ color: 'var(--muted)' }}>Islemler yukleniyor...</div>
+                        <div className="text-[11px] mb-3 text-center" style={{ color: 'var(--muted)' }}>İşlemler yükleniyor...</div>
                       )}
 
                       {/* Action buttons */}
@@ -546,10 +547,10 @@ export default function DebtsPage() {
                         </button>
                         <button onClick={() => openEdit(d)}
                           className="w-9 h-9 rounded-lg flex items-center justify-center text-xs"
-                          style={{ background: 'var(--glass-fill-soft)' }}>✏️</button>
+                          style={{ background: 'var(--glass-fill-soft)' }}><IconEdit size={14} color="var(--primary)" /></button>
                         <button onClick={() => setDeleteConfirm(d.id)}
                           className="w-9 h-9 rounded-lg flex items-center justify-center text-xs"
-                          style={{ background: 'rgba(220,38,38,0.06)' }}>🗑️</button>
+                          style={{ background: 'rgba(220,38,38,0.06)' }}><IconTrash size={14} color="#dc2626" /></button>
                       </div>
                     </div>
                   )}

@@ -1,4 +1,5 @@
 'use client'
+import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, daysUntil, daysUntilLabel, localDateStr, isActiveInMonth, isLoanPayment } from '@/lib/supabase'
@@ -308,7 +309,7 @@ export default function LoansPage() {
 
   const catLabel = (val: string) => EXPENSE_CATEGORIES.find(c => c.value === val)
 
-  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yukleniyor...</div>
+  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
 
   return (
     <div className="app-layout">
@@ -336,12 +337,12 @@ export default function LoansPage() {
 
         {/* Hero Card */}
         <div className="mx-4 mb-4 card-hero p-5" style={{ position: 'relative', zIndex: 1 }}>
-          <div className="text-[10px] font-medium uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.5)', position: 'relative', zIndex: 2 }}>Toplam Kalan Borc</div>
+          <div className="text-[10px] font-medium uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.5)', position: 'relative', zIndex: 2 }}>Toplam Kalan Borç</div>
           <div className="mono text-2xl font-extrabold mt-1" style={{ position: 'relative', zIndex: 2, color: '#ff8a8a' }}>{fmt(totalRemaining)}</div>
           <div className="flex gap-2 mt-4" style={{ position: 'relative', zIndex: 2 }}>
             <div className="flex-1 rounded-2xl py-2.5 px-3 text-center"
               style={{ border: '1px solid rgba(255,138,138,0.25)', background: 'rgba(255,138,138,0.08)' }}>
-              <div className="text-[9px] font-medium" style={{ color: 'rgba(255,138,138,0.7)' }}>AYLIK ODEME</div>
+              <div className="text-[9px] font-medium" style={{ color: 'rgba(255,138,138,0.7)' }}>BU AY ÖDENECEK</div>
               <div className="mono text-[12px] font-bold mt-0.5" style={{ color: '#ff8a8a' }}>{fmt(totalMonthly)}</div>
             </div>
             <div className="flex-1 rounded-2xl py-2.5 px-3 text-center"
@@ -356,7 +357,7 @@ export default function LoansPage() {
               return (
                 <div className="flex-1 rounded-2xl py-2.5 px-3 text-center"
                   style={{ border: '1px solid rgba(134,239,172,0.25)', background: 'rgba(134,239,172,0.08)' }}>
-                  <div className="text-[9px] font-medium" style={{ color: 'rgba(134,239,172,0.7)' }}>ODENEN</div>
+                  <div className="text-[9px] font-medium" style={{ color: 'rgba(134,239,172,0.7)' }}>ÖDENEN</div>
                   <div className="mono text-[12px] font-bold mt-0.5" style={{ color: '#86efac' }}>%{paidPct}</div>
                 </div>
               )
@@ -421,8 +422,8 @@ export default function LoansPage() {
                       ) : null}
                     </div>
                     <div className="flex gap-1 ml-1">
-                      <button onClick={() => openEdit(loan)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'var(--glass-fill-soft)' }}>✏️</button>
-                      <button onClick={() => setDeleteConfirm(loan.id)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'rgba(220,38,38,0.06)' }}>🗑️</button>
+                      <button onClick={() => openEdit(loan)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'var(--glass-fill-soft)' }}><IconEdit size={14} color="var(--primary)" /></button>
+                      <button onClick={() => setDeleteConfirm(loan.id)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'rgba(220,38,38,0.06)' }}><IconTrash size={14} color="#dc2626" /></button>
                     </div>
                   </div>
                 </div>
@@ -537,8 +538,8 @@ export default function LoansPage() {
                       )}
                     </div>
                     <div className="flex gap-1">
-                      <button onClick={() => openCardEdit(card)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'var(--glass-fill-soft)' }}>✏️</button>
-                      <button onClick={() => setCardDeleteConfirm(card.id)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'rgba(220,38,38,0.06)' }}>🗑️</button>
+                      <button onClick={() => openCardEdit(card)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'var(--glass-fill-soft)' }}><IconEdit size={14} color="var(--primary)" /></button>
+                      <button onClick={() => setCardDeleteConfirm(card.id)} className="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style={{ background: 'rgba(220,38,38,0.06)' }}><IconTrash size={14} color="#dc2626" /></button>
                     </div>
                   </div>
                 </div>
@@ -577,8 +578,8 @@ export default function LoansPage() {
                           </div>
                           <div className="mono text-[13px] font-semibold amt-red flex-shrink-0">{fmt(tx.amount, tx.currency)}</div>
                           <div className="flex gap-1 flex-shrink-0">
-                            <button onClick={() => openTxEdit(tx)} className="w-6 h-6 rounded flex items-center justify-center text-[10px]" style={{ background: 'var(--glass-fill-soft)' }}>✏️</button>
-                            <button onClick={() => setTxDeleteConfirm(tx.id)} className="w-6 h-6 rounded flex items-center justify-center text-[10px]" style={{ background: 'rgba(220,38,38,0.06)' }}>🗑️</button>
+                            <button onClick={() => openTxEdit(tx)} className="w-6 h-6 rounded flex items-center justify-center text-[10px]" style={{ background: 'var(--glass-fill-soft)' }}><IconEdit size={14} color="var(--primary)" /></button>
+                            <button onClick={() => setTxDeleteConfirm(tx.id)} className="w-6 h-6 rounded flex items-center justify-center text-[10px]" style={{ background: 'rgba(220,38,38,0.06)' }}><IconTrash size={14} color="#dc2626" /></button>
                           </div>
                         </div>
                       )
@@ -634,8 +635,8 @@ export default function LoansPage() {
                   <div>
                     <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Tür</label>
                     <select value={form.type} onChange={e => set('type', e.target.value)} className="input">
-                      <option value="ihtiyac">Ihtiyac</option><option value="tasit">Tasit</option>
-                      <option value="konut">Konut</option><option value="ticari">Ticari</option><option value="diger">Diger</option>
+                      <option value="ihtiyac">İhtiyaç</option><option value="tasit">Taşıt</option>
+                      <option value="konut">Konut</option><option value="ticari">Ticari</option><option value="diger">Diğer</option>
                     </select>
                   </div>
                 </div>

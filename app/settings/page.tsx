@@ -422,12 +422,12 @@ export default function SettingsPage() {
 
           {/* Profil */}
           <Section title="Profil">
-            <Row label="Kullanici Adi" desc="Dashboard'da görecek isim">
+            <Row label="Kullanıcı Adı" desc="Dashboard'da görecek isim">
               <input value={settings.userName} onChange={e => update('userName', e.target.value)}
                 className="text-[13px] font-medium text-right rounded-lg px-3 py-1.5"
                 style={{ background: 'var(--glass-fill-soft)', border: 'none', width: 140, color: 'var(--text)' }} />
             </Row>
-            <Row label="Varsayilan Para Birimi">
+            <Row label="Varsayılan Para Birimi">
               <select value={settings.defaultCurrency} onChange={e => update('defaultCurrency', e.target.value)}
                 className="text-[13px] font-medium rounded-lg px-3 py-1.5"
                 style={{ background: 'var(--glass-fill-soft)', border: 'none', color: 'var(--text)' }}>
@@ -463,7 +463,7 @@ export default function SettingsPage() {
                 {pushMsg}
               </div>
             )}
-            <Row label="Hatırlatma Zamani" desc="Ödeme gununen kac gün önce">
+            <Row label="Hatırlatma Zamani" desc="Ödeme gününden kaç gün önce">
               <select value={settings.remindDaysBefore} onChange={e => update('remindDaysBefore', Number(e.target.value))}
                 className="text-[13px] font-medium rounded-lg px-3 py-1.5"
                 style={{ background: 'var(--glass-fill-soft)', border: 'none', color: 'var(--text)' }}>

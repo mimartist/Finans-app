@@ -13,7 +13,7 @@
   --border2: #d0d4e0;
   --text: #1e2243;
   --text2: #2d3356;
-  --muted: #60687d;
+  --muted: #535b70;
   --muted2: #8790a5;
   --primary: #2b2d6e;
   --primary-light: #3d3f8f;
@@ -54,15 +54,15 @@
   --accent-peach: #fb923c;
 
   /* ── GLASS / LIQUID — stronger, warmer wallpaper ─────────── */
-  --wallpaper: radial-gradient(120% 80% at 10% 0%, #818cf8 0%, transparent 45%),
-               radial-gradient(100% 80% at 95% 10%, #fb923c 0%, transparent 45%),
-               radial-gradient(120% 100% at 50% 100%, #60a5fa 0%, transparent 50%),
-               linear-gradient(180deg, #ede9fe 0%, #c4b5fd 100%);
+  --wallpaper: radial-gradient(120% 80% at 10% 0%, rgba(129,140,248,0.55) 0%, transparent 45%),
+               radial-gradient(100% 80% at 95% 10%, rgba(251,146,60,0.45) 0%, transparent 45%),
+               radial-gradient(120% 100% at 50% 100%, rgba(96,165,250,0.30) 0%, transparent 50%),
+               linear-gradient(180deg, #f5f3ff 0%, #e9e5fb 100%);
   /* Gradyanın altındaki düz taban — yalnızca overscroll sırasında görünür */
-  --wallpaper-base: #c4b5fd;
-  --glass-fill: rgba(255,255,255,0.35);
-  --glass-fill-soft: rgba(255,255,255,0.22);
-  --glass-fill-bold: rgba(255,255,255,0.55);
+  --wallpaper-base: #e9e5fb;
+  --glass-fill: rgba(255,255,255,0.58);
+  --glass-fill-soft: rgba(255,255,255,0.42);
+  --glass-fill-bold: rgba(255,255,255,0.75);
   --glass-border: rgba(255,255,255,0.6);
   --glass-border-in: rgba(255,255,255,0.3);
   --glass-shadow:
@@ -483,12 +483,18 @@ select.input {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 10px 0;
-  background: transparent;
-  border: none;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  background: var(--glass-fill-soft);
+  border: 1px solid var(--glass-border-in);
   box-shadow: none;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
+  transition: transform 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
+@media (hover: hover) {
+  .tx-item:hover { background: var(--glass-fill); box-shadow: var(--shadow); transform: translateY(-1px); }
+}
+.tx-item:active { transform: scale(0.985); }
 
 .tx-list {
   padding: 0 4px;
@@ -512,7 +518,9 @@ select.input {
 
 .tx-amount { text-align: right; }
 .tx-value { font-family: 'DM Sans', 'Plus Jakarta Sans', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
-.tx-badge { font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 8px; margin-top: 2px; display: inline-block; }
+.tx-badge { font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 999px; margin-top: 3px; display: inline-block;
+  filter: saturate(1.15) brightness(0.82); transition: transform 0.15s ease, filter 0.15s ease; }
+.tx-badge:active { transform: scale(0.94); }
 
 /* ========= SECTION ========= */
 .section-header {
@@ -675,4 +683,34 @@ select.input {
   font-size: 9px;
   color: #7b819e;
   margin-top: 2px;
+}
+
+/* Banka logosu yüklenemediğinde baş harf */
+[data-initial]::after { content: attr(data-initial); font-weight: 800; font-size: 14px; color: var(--primary); }
+
+
+/* ========= HAREKET ========= */
+/* Liste satırları sırayla, hafifçe yukarı kayarak gelir */
+.tx-list > * { animation: fadeUp 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.tx-list > *:nth-child(2) { animation-delay: 30ms; }
+.tx-list > *:nth-child(3) { animation-delay: 60ms; }
+.tx-list > *:nth-child(4) { animation-delay: 90ms; }
+.tx-list > *:nth-child(5) { animation-delay: 120ms; }
+.tx-list > *:nth-child(n+6) { animation-delay: 150ms; }
+
+/* Açılır bölümler yumuşak açılır */
+.reveal { animation: revealIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; transform-origin: top; }
+@keyframes revealIn {
+  from { opacity: 0; transform: translateY(-6px) scaleY(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Kartlar ilk açılışta sırayla belirir */
+.app-main > .glass, .app-main > .card, .app-main > .card-hero { animation: fadeUp 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.glass, .card { transition: box-shadow 0.2s ease, transform 0.2s ease; }
+button { -webkit-tap-highlight-color: transparent; }
+button:not(:disabled):active { transform: scale(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
 }

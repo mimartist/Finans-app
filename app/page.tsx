@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
+import AnimatedNumber from '@/components/AnimatedNumber'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, daysUntil, daysUntilLabel, isDemo, authHeaders, localDateStr, isActiveInMonth, depositGain, loanNote, isLoanPayment } from '@/lib/supabase'
 import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp, IconRefresh, IconCheck, IconDollar, IconBriefcase, IconShield, IconCalendar, IconCreditCard, IconSettings, IconCash } from '@/components/Icons'
@@ -960,7 +961,7 @@ export default function Dashboard() {
     <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>
       <div className="flex flex-col items-center gap-3">
         <div className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-extrabold text-white" style={{ background: 'linear-gradient(135deg, #2b2d6e, #4a4db0)' }}>F</div>
-        <div className="text-sm font-medium">Yukleniyor...</div>
+        <div className="text-sm font-medium">Yükleniyor...</div>
       </div>
     </div>
   )
@@ -1019,13 +1020,13 @@ export default function Dashboard() {
             <button onClick={() => openAmountModal(p)}
               className="tx-badge" style={{ background: 'var(--glass-fill-soft)', color: 'var(--muted)', border: 'none', cursor: 'pointer', marginRight: 4 }}
               title="Bu ayın tutarını düzenle">
-              ₺ Tutar
+              Tutar
             </button>
           )}
           {isCurrent && !p.paid && (
             <button onClick={() => { setPayModal(p); setPayAmount(String(Math.max(0, p.amount - p.paidAmount))); setPayAccountId(defaultAccountId()); setPayMethod('hesap'); setPayCardId(creditCards[0]?.id || null) }}
               className="tx-badge" style={{ background: p.overdue ? 'rgba(229,160,0,0.08)' : 'rgba(43,45,110,0.06)', color: p.overdue ? '#e5a000' : '#2b2d6e', border: 'none', cursor: 'pointer' }}>
-              {p.overdue ? 'Onayla' : 'Öde'}
+              Öde
             </button>
           )}
           {p.paid && p.paidRecordId && (
@@ -1085,7 +1086,7 @@ export default function Dashboard() {
             <div className="text-[11px] font-medium uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.7)' }}>Toplam Varlık</div>
             <IconWallet color="rgba(255,255,255,0.55)" size={20} />
           </div>
-          <div className="mono text-3xl font-extrabold mb-1" style={{ position: 'relative', zIndex: 2 }}>{fmt(totalAssetsTry)}</div>
+          <div className="mono text-3xl font-extrabold mb-1" style={{ position: 'relative', zIndex: 2 }}><AnimatedNumber value={totalAssetsTry} format={n => fmt(n)} /></div>
           {odenecekTry > 0 && (
             <div className="text-[11px] mb-1" style={{ position: 'relative', zIndex: 2, color: 'rgba(255,255,255,0.8)' }}>
               Firmalara ödenecek <span className="mono font-bold" style={{ color: '#ffb4b4' }}>−{fmt(odenecekTry)}</span>
@@ -1100,7 +1101,7 @@ export default function Dashboard() {
               { label: 'TRY', value: fmt(tryTotal) },
               { label: 'EUR', value: fmt(eurTotal, 'EUR') },
               { label: 'USD', value: fmt(usdTotal, 'USD') },
-            ].map(c => (
+            ].filter(c => c.label !== 'USD' || usdTotal > 0).map(c => (
               <div key={c.label} className="flex-1 rounded-full py-2 px-3 text-center"
                 style={{ border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)' }}>
                 <div className="text-[9px] font-medium" style={{ color: 'rgba(255,255,255,0.75)' }}>{c.label}</div>
@@ -1213,11 +1214,11 @@ export default function Dashboard() {
           <div className="flex gap-2.5 mb-2.5">
             <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
               <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>Toplam</div>
-              <div className="mono text-lg font-extrabold mt-1" style={{ color: 'var(--text)', letterSpacing: '-0.03em' }}>{fmt(totalObligation)}</div>
+              <div className="mono text-lg font-extrabold mt-1" style={{ color: 'var(--text)', letterSpacing: '-0.03em' }}><AnimatedNumber value={totalObligation} format={n => fmt(n)} /></div>
             </div>
             <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
               <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#30a46c' }}>Ödenen</div>
-              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}>{fmt(paidTotal)}</div>
+              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}><AnimatedNumber value={paidTotal} format={n => fmt(n)} /></div>
             </div>
           </div>
 
@@ -1225,7 +1226,7 @@ export default function Dashboard() {
           <div className="flex gap-2.5 mb-2.5">
             <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
               <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#30a46c' }}>Giren</div>
-              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}>{fmt(ayGelir)}</div>
+              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}><AnimatedNumber value={ayGelir} format={n => fmt(n)} /></div>
               {ayTahsilat > 0 && (
                 <div className="text-[9px] mt-0.5" style={{ color: 'var(--muted)' }}>
                   {fmt(ayTahsilat)} tahsil edildi
@@ -1248,7 +1249,7 @@ export default function Dashboard() {
             <div className="flex items-center justify-between mb-2">
               <div>
                 <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#e5484d' }}>Kalan</div>
-                <div className="mono text-sm font-extrabold amt-red" style={{ letterSpacing: '-0.03em' }}>{fmt(remainingTotal)}</div>
+                <div className="mono text-sm font-extrabold amt-red" style={{ letterSpacing: '-0.03em' }}><AnimatedNumber value={remainingTotal} format={n => fmt(n)} /></div>
               </div>
               <div className="text-right">
                 <div className="mono text-xl font-extrabold" style={{ color: 'var(--primary)', letterSpacing: '-0.03em' }}>%{paidPct}</div>
@@ -1416,7 +1417,7 @@ export default function Dashboard() {
                 <span className="text-xs font-bold" style={{ color: '#30a46c' }}>Tamamlanan · {paidPayments.length} ödeme</span>
                 <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>{showPaid ? 'Gizle ↑' : 'Göster ↓'}</span>
               </button>
-              {showPaid && <div className="tx-list mx-4 mb-4">{paidPayments.map(renderPaymentItem)}</div>}
+              {showPaid && <div className="tx-list mx-4 mb-4 reveal">{paidPayments.map(renderPaymentItem)}</div>}
             </>
           )}
 
@@ -1462,12 +1463,12 @@ export default function Dashboard() {
                           </div>
                           <div className="tx-info">
                             <div className="tx-name">
+                              {/* Tahsilatın kendi notu ne için alındığını daha doğru anlatır */}
                               {t.debt_records?.person_name || 'Tahsilat'}
-                              {t.debt_records?.description ? ` · ${t.debt_records.description}` : ''}
+                              {t.notes ? ` · ${t.notes}` : t.debt_records?.description ? ` · ${t.debt_records.description}` : ''}
                             </div>
                             <div className="tx-detail" style={{ color: '#30a46c' }}>
                               Tahsil edildi · {new Date(t.transaction_date).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' })}
-                              {t.notes ? ` · ${t.notes}` : ''}
                             </div>
                           </div>
                           <div className="tx-amount">
@@ -1583,7 +1584,7 @@ export default function Dashboard() {
                 })() : <div className="text-[12px]">Tüm kontrol noktaları geçti.</div>}
                 <div className="text-[10px] mt-2" style={{ color: 'var(--text-secondary)' }}>{cpOpen ? 'Gizle ↑' : 'Tüm takvim ↓'}</div>
                 {cpOpen && (
-                  <div className="mt-2" onClick={e => e.stopPropagation()}>
+                  <div className="mt-2 reveal" onClick={e => e.stopPropagation()}>
                     {checkpoints.map(c => {
                       const gecti = c.check_date < bugunStr
                       const d = c.actual_amount != null ? durum(c.actual_amount, c.target_amount) : null
@@ -1674,7 +1675,7 @@ export default function Dashboard() {
           </button>
 
           {projOpen && (
-            <div className="px-4 pb-4">
+            <div className="px-4 pb-4 reveal">
               <div className="text-[10px] mb-3" style={{ color: 'var(--muted)' }}>
                 Nakitten başlar (hisse ve fonlar hariç). Mevduat her ay faiz işler; bakiye
                 azaldıkça faiz de azalır. Gider: taksit + düzenli gider + o aya düşen tek
@@ -1760,7 +1761,7 @@ export default function Dashboard() {
           </button>
 
           {simOpen && (
-            <div className="px-4 pb-4">
+            <div className="px-4 pb-4 reveal">
               <div className="text-[10px] mb-3" style={{ color: 'var(--muted)' }}>
                 "Ne kadar dayanırım?" sorusunun cevabı. 12 aylık projeksiyon sabit bir ufka
                 bakar; bu tablo parayı tükenene kadar takip eder ve beklediğin aylık iş
@@ -2040,11 +2041,11 @@ export default function Dashboard() {
           <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
             onClick={e => { if (e.target === e.currentTarget) setUndoConfirm(null) }}>
             <div className="glass p-6 w-full max-w-sm scale-in">
-              <div className="text-base font-bold mb-1">Odemeyi Geri Al</div>
+              <div className="text-base font-bold mb-1">Ödemeyi Geri Al</div>
               <div className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
                 <span className="font-semibold" style={{ color: 'var(--text)' }}>{undoConfirm.name}</span>
                 <span className="mono ml-2 font-bold">{fmt(undoConfirm.amount, undoConfirm.currency)}</span>
-                <div className="mt-2 text-[12px]">Bu odeme kaydini silmek istediginize emin misiniz? Odeme tekrar &quot;bekleyen&quot; durumuna donecektir.</div>
+                <div className="mt-2 text-[12px]">Bu ödeme kaydını silmek istediğinize emin misiniz? Ödeme tekrar &quot;bekleyen&quot; durumuna dönecek.</div>
               </div>
               <div className="flex gap-3">
                 <button onClick={() => setUndoConfirm(null)} className="btn-outline flex-1 py-3 text-sm">İptal</button>

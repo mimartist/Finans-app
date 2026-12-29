@@ -48,7 +48,7 @@ export default function ProjectsPage() {
   const toTry = (a: number, c: string) => c === 'EUR' ? a * eur : c === 'USD' ? a * usd : a
 
   if (loading) return (
-    <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yukleniyor...</div>
+    <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
   )
 
   return (

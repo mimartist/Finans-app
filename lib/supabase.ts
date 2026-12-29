@@ -258,7 +258,7 @@ export function daysUntil(paymentDay: number): number {
 export function daysUntilLabel(days: number): string {
   if (days === 0) return 'Bugün'
   if (days === 1) return 'Yarın'
-  if (days <= 3) return `${days} gün sonra ⚠️`
+  if (days <= 3) return `${days} gün sonra`
   if (days <= 7) return `${days} gün sonra`
   return `${days} gün sonra`
 }
