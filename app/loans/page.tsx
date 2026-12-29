@@ -77,7 +77,11 @@ export default function LoansPage() {
   }, [])
 
   const toTry = (loan: Loan, amount: number) => loan.currency === 'EUR' ? amount * eurTry : loan.currency === 'USD' ? amount * usdTry : amount
-  const totalMonthly = loans.reduce((s, l) => s + toTry(l, l.monthly_payment), 0)
+  // Bu ay gerçekten ödenecek taksitler: başlamamış ya da bitmiş planlar sayılmaz
+  const nowD = new Date()
+  const totalMonthly = loans
+    .filter(l => isActiveInMonth(l.start_date, l.end_date, nowD.getFullYear(), nowD.getMonth() + 1))
+    .reduce((s, l) => s + toTry(l, l.monthly_payment), 0)
   const totalRemaining = loans.reduce((s, l) => s + toTry(l, l.remaining_amount || 0), 0)
   const totalKK = statements.reduce((s, st) => s + (st.total_amount || 0), 0)
 

@@ -417,9 +417,9 @@ export default function Dashboard() {
       .reduce((s, r) => s + toTry(r.amount, r.currency), 0)
   , [recurring, eurTry, usdTry]) // eslint-disable-line
 
-  const avgMonthlyExpense = monthlyObligation(currentMonth.year, currentMonth.month)
-  const recurringAlacak = allAlacak.filter(d => d.is_recurring)
-  const monthlyIncome = recurringAlacak.reduce((s, d) => s + toTry(d.amount, d.currency), 0)
+  // İçinde olunan ayda zaten ödenmiş tutar. Nakit bakiyesi bu ödemeleri
+  // yansıttığı için ilk ayın giderinden düşülür; yoksa aynı para iki kez sayılır.
+  const currentPaidTotal = currentPayments.reduce((s, p) => s + toTry(p.paidAmount, p.currency), 0)
 
   // Belirli bir ayın gelir kalemleri:
   //   1) her ay tekrarlayan alacaklar (maaş, kira yardımı)
@@ -461,9 +461,6 @@ export default function Dashboard() {
   const incomeForMonth = useCallback((y: number, mo: number) =>
     incomeItemsForMonth(y, mo).reduce((s, i) => s + toTry(i.amount, i.currency), 0)
   , [incomeItemsForMonth]) // eslint-disable-line
-  const netMonthly = Math.max(0, avgMonthlyExpense - monthlyIncome)
-  const runwayMonths = netMonthly > 0 ? (totalAssetsTry / netMonthly).toFixed(1) : '∞'
-  const runwayPct = Math.min(100, (parseFloat(runwayMonths as string) / 24) * 100)
 
   // ── MEVDUAT SİMÜLASYONU ─────────────────────────────────────────────────
   // 12 aylık projeksiyon parayı ölü kabul eder: sadece harcanır. Burada para
@@ -521,7 +518,8 @@ export default function Dashboard() {
     for (let i = 0; i < SIM_MAX_MONTHS; i++) {
       const m = monthOffset(currentMonth, i)
       const growth = Math.pow(1 + infl, i / 12)
-      const out = (monthlyObligation(m.year, m.month) + oneTimeForMonth(m.year, m.month)) * growth
+      let out = (monthlyObligation(m.year, m.month) + oneTimeForMonth(m.year, m.month)) * growth
+      if (i === 0) out = Math.max(0, out - currentPaidTotal)
       const income = incomeExDeposit(m.year, m.month) + extra
       const interest = deposit > 0 ? deposit * monthlyRate : 0
       deposit += interest
@@ -548,15 +546,11 @@ export default function Dashboard() {
       }
     }
     return { months: null, endMonth: null, marks, interestTotal, finalBalance: idle + deposit }
-  }, [cashTry, depositTry, investTry, simWithInvest, currentMonth, monthlyObligation, oneTimeForMonth, incomeExDeposit, simInflation, simExtra]) // eslint-disable-line
+  }, [cashTry, depositTry, investTry, simWithInvest, currentMonth, currentPaidTotal, monthlyObligation, oneTimeForMonth, incomeExDeposit, simInflation, simExtra]) // eslint-disable-line
 
   // ── 12 AYLIK PROJEKSİYON ────────────────────────────────────────────────
-  // Her ay için: yükümlülük (taksit + düzenli gider + o aya düşen tek seferlik)
-  // eksi düzenli gelir; nakitten başlayarak kümülatif bakiye.
-  // İçinde olunan ayda zaten ödenmiş tutar. Nakit bakiyesi bu ödemeleri
-  // yansıttığı için, ilk ayın yükümlülüğünden düşülmezse aynı para iki kez
-  // sayılır ve projeksiyon olduğundan karamsar çıkar.
-  const currentPaidTotal = currentPayments.reduce((s, p) => s + toTry(p.paidAmount, p.currency), 0)
+  // Simülasyonla aynı model (aynı başlangıç parası, aynı faiz, aynı ilk ay
+  // düzeltmesi): iki ekran ve "ne kadar dayanırım" aynı ayı göstersin.
 
   const projection = useMemo(() => {
     const rows: { m: MonthKey; out: number; income: number; faiz: number; net: number; cumulative: number }[] = []
@@ -564,7 +558,7 @@ export default function Dashboard() {
     // getirmeyenden karşılanır, mevduat en son kırılır — faiz de bakiye
     // azaldıkça kendiliğinden azalır.
     let mevduat = depositTry
-    let bos = Math.max(0, cashTry - depositTry)
+    let bos = Math.max(0, cashTry - depositTry) + investTry
     const aylikFaiz = netRate / 100 / 12
     for (let i = 0; i < 12; i++) {
       const m = monthOffset(currentMonth, i)
@@ -586,7 +580,7 @@ export default function Dashboard() {
       rows.push({ m, out, income, faiz, net, cumulative })
     }
     return rows
-  }, [cashTry, depositTry, netRate, currentPaidTotal, incomeExDeposit, monthlyObligation, oneTimeForMonth]) // eslint-disable-line
+  }, [cashTry, depositTry, investTry, netRate, currentPaidTotal, incomeExDeposit, monthlyObligation, oneTimeForMonth]) // eslint-disable-line
 
   // Nakit hangi ay tükeniyor (yoksa null)
   const depletionMonth = projection.find(r => r.cumulative < 0)?.m ?? null
@@ -632,7 +626,18 @@ export default function Dashboard() {
       return d.getFullYear() === selectedMonth.year && d.getMonth() + 1 === selectedMonth.month
     })
     .reduce((s2, t) => s2 + toTry(t.amount || 0, t.currency || 'TRY'), 0)
-  const ayGelir = incomeForMonth(selectedMonth.year, selectedMonth.month) + ayTahsilat
+  // Bu ay zaten tahsil edilmiş bir alacak "beklenen" olarak bir daha sayılmaz
+  const ayTahsilEdilenIds = new Set(tahsilatlar
+    .filter(t => {
+      if (!t.transaction_date) return false
+      const d = new Date(t.transaction_date)
+      return d.getFullYear() === selectedMonth.year && d.getMonth() + 1 === selectedMonth.month
+    })
+    .map(t => t.debt_id))
+  const ayBeklenen = incomeItemsForMonth(selectedMonth.year, selectedMonth.month)
+    .filter(i => !i.debtId || !ayTahsilEdilenIds.has(i.debtId))
+  const ayGelir = ayTahsilat + ayBeklenen.reduce((s2, i) => s2 + toTry(i.amount, i.currency), 0)
+  // Ayın neti: kasaya giren (tahsil edilen + beklenen) eksi o ayın bütün ödemeleri
   const ayNet = ayGelir - totalObligation
 
   // Gerçek veri: son 6 ayın ödenen toplamları (demo/ilk yüklemede bu ayın yükümlülüğü gösterilir)
@@ -1218,8 +1223,11 @@ export default function Dashboard() {
           <div className="text-[11px] font-bold uppercase tracking-wide mb-3" style={{ color: '#e5484d' }}>Yükümlülük</div>
           <div className="flex flex-col gap-3">
             {[
-              { label: 'Toplam Borç', value: totalDebtTry, color: '#e5484d' },
-              { label: 'Aylık Gider', value: monthlyTotalAll, color: '#d97706' },
+              { label: 'Kalan kredi borcu', value: totalDebtTry, color: '#e5484d' },
+              { label: 'Aylık düzenli gider (taksit dahil)', value: monthlyObligation(currentMonth.year, currentMonth.month), color: '#d97706' },
+              ...(oneTimeForMonth(currentMonth.year, currentMonth.month) > 0
+                ? [{ label: 'Bu ay tek seferlik', value: oneTimeForMonth(currentMonth.year, currentMonth.month), color: '#94a3b8' }]
+                : []),
             ].map(r => (
               <div key={r.label}>
                 <div className="flex items-center justify-between">
@@ -1233,8 +1241,10 @@ export default function Dashboard() {
             ))}
             <div className="pt-2 mt-1" style={{ borderTop: '1px solid var(--border)' }}>
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold" style={{ color: 'var(--text)' }}>Runway</span>
-                <span className="mono text-[11px] font-extrabold" style={{ color: 'var(--primary)' }}>{runwayMonths} Ay</span>
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--text)' }}>Ne kadar dayanır</span>
+                <span className="mono text-[11px] font-extrabold" style={{ color: sim.months !== null && sim.months <= 12 ? '#e5484d' : 'var(--primary)' }}>
+                  {sim.months === null ? 'tükenmiyor' : `${durationLabel(sim.months)} · ${monthLabel(sim.endMonth!)}`}
+                </span>
               </div>
             </div>
           </div>
@@ -1795,7 +1805,6 @@ export default function Dashboard() {
 
           {/* ===== BU AYIN GELİRLERİ ===== */}
           {(() => {
-            const incomes = incomeItemsForMonth(selectedMonth.year, selectedMonth.month)
             // Seçili ayda GERÇEKLEŞEN tahsilatlar. Beklenen gelirden ayrı tutulur:
             // bu para hesaba girdi, projeksiyona gelir olarak eklenmez.
             const gelenler = tahsilatlar.filter(t => {
@@ -1805,13 +1814,11 @@ export default function Dashboard() {
             })
             const totalGelen = gelenler.reduce((s, t) => s + toTry(t.amount || 0, t.currency || 'TRY'), 0)
             // Bu ay zaten tahsil edilmiş bir alacağı tekrar "beklenen" diye gösterme
-            const tahsilEdilmisIds = new Set(gelenler.map(t => t.debt_id))
-            const bekleyen = incomes.filter(i => !i.debtId || !tahsilEdilmisIds.has(i.debtId))
+            const bekleyen = ayBeklenen
             if (bekleyen.length === 0 && gelenler.length === 0) return null
-            const totalIncome = bekleyen.reduce((s, i) => s + toTry(i.amount, i.currency), 0)
-            const monthOut = monthlyObligation(selectedMonth.year, selectedMonth.month)
-              + oneTimeForMonth(selectedMonth.year, selectedMonth.month)
-            const net = totalIncome - monthOut
+            const totalIncome = ayGelir
+            const monthOut = totalObligation
+            const net = ayNet
             const kindLabel = { duzenli: 'Düzenli', mevduat: 'Mevduat faizi', alacak: 'Alacak' }
             return (
               <>

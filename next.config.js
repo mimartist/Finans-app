@@ -9,6 +9,9 @@ const securityHeaders = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // Her derlemede sabit bir değere inlining yapılsın: canlıda 'false' olduğu için
+  // lib/supabase.ts'teki sahte veritabanı dalı ve test verisi pakete hiç girmez.
+  env: { NEXT_PUBLIC_MOCK_DB: process.env.NEXT_PUBLIC_MOCK_DB === 'true' ? 'true' : 'false' },
   async headers() {
     return [
       { source: '/(.*)', headers: [...securityHeaders, { key: 'Cache-Control', value: 'no-cache, must-revalidate' }] },

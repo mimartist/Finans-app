@@ -26,6 +26,9 @@ export default function RecurringPage() {
   const [deleteConfirm, setDeleteConfirm] = useState<number | null>(null)
   const [userId, setUserId] = useState<string | null>(null)
   const [rates, setRates] = useState<{ eur_try: number; usd_try: number } | null>(null)
+  // Tek seferlik giderlere yapılan ödemelerin toplamı (gider id → ödenen)
+  const [paidMap, setPaidMap] = useState<Record<number, number>>({})
+  const [showDone, setShowDone] = useState(false)
 
   async function load() {
     const [{ data }, { data: rt }] = await Promise.all([
@@ -34,6 +37,13 @@ export default function RecurringPage() {
     ])
     setExpenses(data || [])
     setRates(rt?.[0] || null)
+    const oneIds = (data || []).filter((e: any) => e.expense_type === 'one_time').map((e: any) => e.id)
+    if (oneIds.length) {
+      const { data: pays } = await supabase.from('recurring_payments').select('expense_id, amount').in('expense_id', oneIds)
+      const m: Record<number, number> = {}
+      ;(pays || []).forEach((p: any) => { m[p.expense_id] = (m[p.expense_id] || 0) + (Number(p.amount) || 0) })
+      setPaidMap(m)
+    } else setPaidMap({})
     setLoading(false)
   }
   useEffect(() => {
@@ -51,16 +61,24 @@ export default function RecurringPage() {
     }
     return e.payment_day || 99
   }
+  // Tamamı ödenmiş tek seferlik gider: işi bitmiş, listede yer kaplamasın
+  const isDone = (e: RecurringExpense) => e.expense_type === 'one_time' && (paidMap[e.id] || 0) >= e.amount - 0.01
+  const doneCount = expenses.filter(isDone).length
   const filtered = (filter === 'tumu' ? expenses : expenses.filter(e => e.category === filter))
     .filter(e => typeFilter === 'all' ? true : (e.expense_type || 'recurring') === typeFilter)
+    .filter(e => showDone || !isDone(e))
     .sort((a, b) => getPayDay(a) - getPayDay(b))
   // Döviz cinsinden giderleri TL'ye çevirerek topla
   const toTry = (amount: number, currency: string) =>
     currency === 'EUR' ? amount * (rates?.eur_try || 0) : currency === 'USD' ? amount * (rates?.usd_try || 0) : amount
   const total = filtered.reduce((s, e) => s + toTry(e.amount, e.currency), 0)
-  const totalAll = expenses.reduce((s, e) => s + toTry(e.amount, e.currency), 0)
-  const recurringCount = expenses.filter(e => (e.expense_type || 'recurring') === 'recurring').length
-  const oneTimeCount = expenses.filter(e => e.expense_type === 'one_time').length
+  // Başlık: aylık düzenli yük. Tek seferlikler ayrı ve yalnızca ödenmemiş kısmıyla
+  const recurringList = expenses.filter(e => (e.expense_type || 'recurring') === 'recurring')
+  const openOneTime = expenses.filter(e => e.expense_type === 'one_time' && !isDone(e))
+  const totalAll = recurringList.reduce((s, e) => s + toTry(e.amount, e.currency), 0)
+  const openOneTimeTotal = openOneTime.reduce((s, e) => s + toTry(Math.max(0, e.amount - (paidMap[e.id] || 0)), e.currency), 0)
+  const recurringCount = recurringList.length
+  const oneTimeCount = openOneTime.length
 
   function openAdd() { setEditId(null); setForm(emptyForm); setShowForm(true) }
   function openEdit(e: RecurringExpense) {
@@ -172,20 +190,20 @@ export default function RecurringPage() {
 
         {/* Hero Card */}
         <div className="mx-4 mb-4 card-hero p-5" style={{ position: 'relative', zIndex: 1 }}>
-          <div className="text-[10px] font-medium uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.5)', position: 'relative', zIndex: 2 }}>Aylık Gider</div>
+          <div className="text-[10px] font-medium uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.5)', position: 'relative', zIndex: 2 }}>Aylık düzenli gider</div>
           <div className="mono text-2xl font-extrabold mt-1" style={{ position: 'relative', zIndex: 2 }}>{fmt(totalAll)}</div>
           <div className="flex gap-2 mt-4" style={{ position: 'relative', zIndex: 2 }}>
             <div className="flex-1 rounded-2xl py-2.5 px-3 text-center"
               style={{ border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.06)' }}>
               <div className="text-[9px] font-medium" style={{ color: 'rgba(255,255,255,0.72)' }}>DÜZENLİ</div>
               <div className="mono text-[12px] font-bold mt-0.5">{recurringCount}</div>
-              <div className="mono text-[8px] mt-0.5" style={{ color: 'rgba(255,255,255,0.55)' }}>{fmt(expenses.filter(e => (e.expense_type || 'recurring') === 'recurring').reduce((s, e) => s + toTry(e.amount, e.currency), 0))}</div>
+              <div className="mono text-[8px] mt-0.5" style={{ color: 'rgba(255,255,255,0.55)' }}>kalem</div>
             </div>
             <div className="flex-1 rounded-2xl py-2.5 px-3 text-center"
               style={{ border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.06)' }}>
-              <div className="text-[9px] font-medium" style={{ color: 'rgba(255,255,255,0.72)' }}>TEK SEFERLİK</div>
-              <div className="mono text-[12px] font-bold mt-0.5">{oneTimeCount}</div>
-              <div className="mono text-[8px] mt-0.5" style={{ color: 'rgba(255,255,255,0.55)' }}>{fmt(expenses.filter(e => e.expense_type === 'one_time').reduce((s, e) => s + toTry(e.amount, e.currency), 0))}</div>
+              <div className="text-[9px] font-medium" style={{ color: 'rgba(255,255,255,0.72)' }}>TEK SEFERLİK · BEKLEYEN</div>
+              <div className="mono text-[12px] font-bold mt-0.5">{fmt(openOneTimeTotal)}</div>
+              <div className="mono text-[8px] mt-0.5" style={{ color: 'rgba(255,255,255,0.55)' }}>{oneTimeCount} kalem</div>
             </div>
             {filter !== 'tumu' && (
               <div className="flex-1 rounded-2xl py-2.5 px-3 text-center"
@@ -197,6 +215,11 @@ export default function RecurringPage() {
           </div>
           <div className="text-[10px] mt-3 text-center" style={{ color: 'rgba(255,255,255,0.35)', position: 'relative', zIndex: 2 }}>
             {filtered.length} gider gösteriliyor
+            {doneCount > 0 && (
+              <button onClick={() => setShowDone(v => !v)} className="ml-2 underline" style={{ color: 'rgba(255,255,255,0.6)' }}>
+                {showDone ? 'tamamlananları gizle' : `${doneCount} tamamlanan`}
+              </button>
+            )}
           </div>
         </div>
 
@@ -233,13 +256,17 @@ export default function RecurringPage() {
         {/* Expense list */}
         <div className="flex flex-col mx-4">
           {filtered.map((exp) => {
-            const info = getDaysInfo(exp)
+            const done = isDone(exp)
+            const partial = exp.expense_type === 'one_time' && !done && (paidMap[exp.id] || 0) > 0
+            const info = done
+              ? { days: 0, label: 'Ödendi', isUrgent: false, isPast: false }
+              : partial ? { ...getDaysInfo(exp)!, label: `${getDaysInfo(exp)?.label} · ${fmt(paidMap[exp.id])} ödendi` } : getDaysInfo(exp)
             const isOneTime = exp.expense_type === 'one_time'
             const monthLabel = new Date().toLocaleDateString('tr-TR', { month: 'short' })
             const dayLabel = isOneTime && exp.expense_date
               ? `${new Date(exp.expense_date).getDate()} ${new Date(exp.expense_date).toLocaleDateString('tr-TR', { month: 'short' })}`
               : exp.payment_day ? `${exp.payment_day} ${monthLabel}` : ''
-            const statusColor = info?.isUrgent ? '#e5484d' : info?.isPast ? '#e5a000' : 'var(--muted)'
+            const statusColor = done ? '#30a46c' : info?.isUrgent ? '#e5484d' : info?.isPast ? '#e5a000' : 'var(--muted)'
             return (
               <div key={exp.id} className="tx-item" style={{ cursor: 'pointer' }} onClick={() => openEdit(exp)}>
                 <div className="tx-icon">
