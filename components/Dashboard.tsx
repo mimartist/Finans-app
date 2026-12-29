@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import AnimatedNumber from '@/components/AnimatedNumber'
+import BalanceChart from '@/components/BalanceChart'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, daysUntil, daysUntilLabel, isDemo, authHeaders, localDateStr, isActiveInMonth, depositGain, loanNote, isLoanPayment } from '@/lib/supabase'
 import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp, IconRefresh, IconCheck, IconDollar, IconBriefcase, IconShield, IconCalendar, IconCreditCard, IconSettings, IconCash } from '@/components/Icons'
@@ -1203,32 +1204,45 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
 
           return (
             <>
-              <div className="mx-4 mt-3 v2-hero">
-                <div className="text-[13px]" style={{ color: '#c9d6e6' }}>Hiç yeni iş gelmezse paran yeter</div>
-                <div className="num text-[44px] font-bold leading-none mt-2">
-                  {simZero.months === null ? 'Tükenmiyor' : <><AnimatedNumber value={simZero.months} format={n => String(Math.round(n))} duration={900} /> ay</>}
-                </div>
-                <div className="text-sm mt-2" style={{ color: '#dbe4ef' }}>
-                  {simZero.endMonth ? `${monthLabel(simZero.endMonth)}'${yilEki(simZero.endMonth.year)} kadar · ` : ''}
-                  <Link href="/plan" style={{ color: '#9fd8cf' }}>iş gelirse ne olur?</Link>
-                </div>
-                <div className="grid grid-cols-3 gap-2 mt-5">
-                  <Link href="/para" className="v2-hero-tile" style={{ color: '#fff', textDecoration: 'none' }}>
-                    <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Toplam varlık</div>
-                    <div className="num text-[16px] font-semibold mt-0.5"><AnimatedNumber value={totalAssetsTry} format={short} /></div>
-                  </Link>
-                  <div className="v2-hero-tile">
-                    <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Elindeki para</div>
-                    <div className="num text-[16px] font-semibold mt-0.5"><AnimatedNumber value={likit} format={short} /></div>
+              <div className="mx-4 mt-3 v2-chart-card">
+                <div className="flex justify-between items-start gap-3">
+                  <div>
+                    <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Elindeki para</div>
+                    <div className="num text-[34px] font-bold leading-none mt-1.5"><AnimatedNumber value={likit} format={short} /></div>
                   </div>
-                  <div className="v2-hero-tile">
-                    <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Aylık gider</div>
-                    <div className="num text-[16px] font-semibold mt-0.5">{short(sabit)}</div>
+                  <Link href="/plan" className="v2-runway-pill">
+                    <span className="num text-[20px] font-bold leading-none">
+                      {simZero.months === null ? '∞' : <AnimatedNumber value={simZero.months} format={n => String(Math.round(n))} duration={900} />}
+                      <span className="text-[13px] font-semibold"> ay</span>
+                    </span>
+                    <span className="text-[11px]" style={{ opacity: .8 }}>
+                      {simZero.endMonth ? `${MONTH_NAMES[simZero.endMonth.month - 1].slice(0, 3)} ${simZero.endMonth.year}'${yilEki(simZero.endMonth.year)} kadar` : 'tükenmiyor'}
+                    </span>
+                  </Link>
+                </div>
+                <div className="text-[12px] mt-2" style={{ color: 'var(--muted)' }}>
+                  Hiç yeni iş gelmezse bakiyen · <Link href="/plan" style={{ color: '#0f5f58', fontWeight: 600 }}>iş gelirse ne olur?</Link>
+                </div>
+                <BalanceChart start={likit} series={simZero.series} startYear={currentMonth.year} startMonth={currentMonth.month}
+                  format={short}
+                  events={simZero.rows.slice(0, 36).map((r, i) => ({ i: i + 1, inc: r.income })).filter(e => e.inc >= 300000).slice(0, 4).map(e => ({ i: e.i, label: `+${short(e.inc)}` }))} />
+                <div className="v2-stats">
+                  <Link href="/para" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    <div className="v2-stat-l">Toplam varlık ›</div>
+                    <div className="num v2-stat-v"><AnimatedNumber value={totalAssetsTry} format={short} /></div>
+                  </Link>
+                  <div>
+                    <div className="v2-stat-l">Aylık gider</div>
+                    <div className="num v2-stat-v">{short(sabit)}</div>
+                  </div>
+                  <div>
+                    <div className="v2-stat-l">{MONTH_NAMES[currentMonth.month - 1]} neti</div>
+                    <div className="num v2-stat-v" style={{ color: ayNet >= 0 ? '#0f5f58' : '#b42318' }}>{ayNet >= 0 ? '+' : ''}{short(ayNet)}</div>
                   </div>
                 </div>
                 {projeOzet.length > 0 && (
-                  <div className="text-[12px] mt-2.5" style={{ color: '#c9d6e6' }}>
-                    İşler netleşmiş olarak dahil: {projeNetTry >= 0 ? '+' : '−'}{short(Math.abs(projeNetTry))} (gelecek − ödenecek)
+                  <div className="text-[12px] mt-3" style={{ color: 'var(--muted)' }}>
+                    Varlığa işler netleşmiş dahil: {projeNetTry >= 0 ? '+' : '−'}{short(Math.abs(projeNetTry))}
                     {digerOdenecekTry > 0 ? ` · ayrıca firmalara ${short(digerOdenecekTry)}` : ''}
                   </div>
                 )}
@@ -1265,7 +1279,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
               )}
               <div className="flex flex-col gap-2 px-4" style={{ opacity: monthLoading ? 0.5 : 1 }}>
                 {groups.filter(g => g.items.length).map(g => (
-                  <div key={g.title} className="flex flex-col gap-2">
+                  <div key={g.title} className="flex flex-col gap-2 v2-tl">
                     <div className="text-xs font-semibold uppercase px-1 pt-2" style={{ color: g.color }}>{g.title}</div>
                     {g.items.map((t, idx) => {
                       const done = doneKeys.has(t.key)
