@@ -93,11 +93,12 @@ const D: [string, string | null, number, string, string | null, boolean, boolean
   ['Zanzibar Projesi', 'Kalan bakiye', 1000, 'EUR', '2026-06-30', false, false],
   ['Mimosso UG', 'Verilen borç', 400, 'EUR', null, false, false],
   ['Kira yardımı', 'Aylık', 20000, 'TRY', null, true, false],
+  ['Mimosso', 'Aylık maaş', 1000, 'EUR', null, true, false],
   ['İnfosec', 'Faz 2 halı/aydınlatma/perde', 970394.81, 'TRY', '2026-11-27', false, true],
 ]
 const debt_records = D.map(([person_name, description, amount, currency, due_date, is_recurring, is_settled], i) => ({
   id: i + 1, person_name, description, amount, currency, due_date, is_recurring, is_settled, type: 'alacak',
-  transaction_date: '2026-11-20', notes: null, frequency: is_recurring ? 'monthly' : null, expected_day: is_recurring ? 20 : null,
+  transaction_date: person_name === 'Mimosso' ? '2026-09-01' : '2026-11-20', notes: null, frequency: is_recurring ? 'monthly' : null, expected_day: is_recurring ? 20 : null,
   total_amount: null, paid_amount: null, vat_rate: person_name === 'İnfosec' ? 20 : null, project_id: person_name === 'İnfosec' ? 1 : null, user_id: null,
 }))
 
@@ -106,10 +107,11 @@ const debt_transactions = [
   [2, 797068, '2026-10-16', 'Faz 1 avansı'],
   [2, 1455592.2, '2026-11-03', 'Faz 2 avansı'],
   [2, 2181309.63, '2026-11-10', 'Mobilya/akustik/peyzaj/FM200'],
-  [10, 1068796, '2026-11-27', 'Faz 2 kalan + tabela + FM200'],
+  [11, 1068796, '2026-11-27', 'Faz 2 kalan + tabela + FM200'],
   [2, 223257, '2026-12-15', 'Faz 1 kalan'],
   [2, 1245817, '2026-12-21', 'Mobilya + akustik + peyzaj'],
-].map(([debt_id, amount, transaction_date, notes], i) => ({ id: i + 1, debt_id, amount, transaction_date, notes, type: 'tahsilat', currency: 'TRY', user_id: null, created_at: transaction_date }))
+  [10, 1000, '2026-09-22', 'Eylül maaşı'],
+].map(([debt_id, amount, transaction_date, notes], i) => ({ id: i + 1, debt_id, amount, transaction_date, notes, type: 'tahsilat', currency: debt_id === 10 ? 'EUR' : 'TRY', user_id: null, created_at: transaction_date }))
 
 const investments = [
   { id: 1, name: 'Tapdı Oksijen (TNZTP)', type: 'hisse', symbol: 'TNZTP', quantity: 7000.162, avg_cost: 29.49, currency: 'TRY', platform: 'Borsa İstanbul' },

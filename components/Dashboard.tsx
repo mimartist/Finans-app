@@ -403,6 +403,24 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const odenecekTry = odenecekler.reduce((s, o) => s + toTry(o.kalan, o.currency), 0)
   const ayBasiSonraki = `${monthOffset(currentMonth, 1).year}-${String(monthOffset(currentMonth, 1).month).padStart(2, '0')}-01`
   const sonrakiOdenecekler = odenecekler.filter(o => o.date >= ayBasiSonraki)
+  // Düzenli alacaklarda (maaş, kira yardımı) birikmiş ay: başlangıç ayından bu
+  // yana vadesi gelen aylar eksi tahsil edilen ay sayısı (tahsilat / aylık tutar)
+  const birikmis = useMemo(() => {
+    const cy = now.getFullYear(), cm = now.getMonth() + 1
+    return allAlacak.filter(d => d.is_recurring && d.amount > 0).map(d => {
+      const bas = new Date(d.transaction_date || now)
+      const gun = d.expected_day || 1
+      let y = bas.getFullYear(), m = bas.getMonth() + 1, vadesi = 0
+      while (y < cy || (y === cy && m <= cm)) {
+        if (!(y === cy && m === cm) || now.getDate() >= gun) vadesi++
+        m++; if (m > 12) { m = 1; y++ }
+      }
+      const tahsil = tahsilatlar.filter(t => t.debt_id === d.id).reduce((s2, t) => s2 + (Number(t.amount) || 0), 0)
+      const ay = Math.max(0, vadesi - Math.round(tahsil / d.amount))
+      const buAyDahil = now.getDate() >= gun ? 1 : 0
+      return { d, ay, gecmisAy: Math.max(0, ay - buAyDahil), baslangic: bas }
+    })
+  }, [allAlacak, tahsilatlar]) // eslint-disable-line
   const allInvestTry = hisseTry + fonTry + kriptoTry
   const totalAssetsTry = cashTry + (allInvestTry > 0 ? allInvestTry : investTotalTry) + alacakTry
   const tryTotal = accounts.filter(a => a.currency === 'TRY').reduce((s, a) => s + a.balance, 0)
@@ -1133,6 +1151,13 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
             onAct: () => geldi(`al_${a.id}`, () => handleTahsilEt({ id: `al_${a.id}`, amount: a.amount, currency: a.currency, kind: 'alacak', debtId: a.id })),
             actLabel: 'Geldi', onErtele: () => setErteleModal(a),
           }))
+          if (isCurrent) birikmis.filter(b => b.gecmisAy > 0).forEach(b => todos.push({
+            key: `bir_${b.d.id}`, sign: '+', name: `${b.d.person_name} · ${b.gecmisAy} ay birikmiş`,
+            sub: `${b.baslangic.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}'den beri · aylık ${fmt(b.d.amount, b.d.currency)}`,
+            amount: b.gecmisAy * b.d.amount, currency: b.d.currency, day: -80, late: true,
+            onAct: () => geldi(`bir_${b.d.id}`, () => handleTahsilEt({ id: `bir_${b.d.id}`, amount: b.d.amount, currency: b.d.currency, kind: 'duzenli', debtId: b.d.id })),
+            actLabel: 'Geldi (1 ay)',
+          }))
           todos.sort((x, y) => x.day - y.day)
           const today = now.getDate()
           const groups: { title: string; color: string; items: Todo[] }[] = isCurrent
@@ -1154,16 +1179,25 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                   {simZero.endMonth ? `${monthLabel(simZero.endMonth)}'${yilEki(simZero.endMonth.year)} kadar · ` : ''}
                   <a href="/plan" style={{ color: '#9fd8cf' }}>iş gelirse ne olur?</a>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5 mt-5">
+                <div className="grid grid-cols-3 gap-2 mt-5">
+                  <a href="/para" className="v2-hero-tile" style={{ color: '#fff', textDecoration: 'none' }}>
+                    <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Toplam varlık</div>
+                    <div className="num text-[16px] font-semibold mt-0.5"><AnimatedNumber value={totalAssetsTry} format={short} /></div>
+                  </a>
                   <div className="v2-hero-tile">
-                    <div className="text-xs" style={{ color: '#c9d6e6' }}>Elindeki para</div>
-                    <div className="num text-lg font-semibold mt-0.5"><AnimatedNumber value={likit} format={short} /></div>
+                    <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Elindeki para</div>
+                    <div className="num text-[16px] font-semibold mt-0.5"><AnimatedNumber value={likit} format={short} /></div>
                   </div>
                   <div className="v2-hero-tile">
-                    <div className="text-xs" style={{ color: '#c9d6e6' }}>Aylık sabit gider</div>
-                    <div className="num text-lg font-semibold mt-0.5">{short(sabit)}</div>
+                    <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Aylık gider</div>
+                    <div className="num text-[16px] font-semibold mt-0.5">{short(sabit)}</div>
                   </div>
                 </div>
+                {odenecekTry > 0 && (
+                  <div className="text-[12px] mt-2.5" style={{ color: '#c9d6e6' }}>
+                    Toplam varlığa alacaklar dahil · firmalara ödenecek {short(odenecekTry)} düşülünce {short(totalAssetsTry - odenecekTry)}
+                  </div>
+                )}
               </div>
 
               <div className="mx-4 mt-3.5 v2-card p-4" style={{ opacity: monthLoading ? 0.5 : 1, transition: 'opacity .2s' }}>
@@ -1321,6 +1355,17 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                     subColor={kalanAlacak.some(d => d.due_date && new Date(d.due_date) < now) ? '#b42318' : undefined} />
                 )}
               </Section>
+
+              {birikmis.length > 0 && (
+                <Section title="Düzenli alacak" total={short(birikmis.reduce((s2, b) => s2 + toTry(b.ay * b.d.amount, b.d.currency), 0))} color="#0f5f58" href="/debts">
+                  {birikmis.map(b => (
+                    <Line key={b.d.id} name={b.d.person_name}
+                      value={b.ay > 0 ? `${b.ay} ay · ${fmt(b.ay * b.d.amount, b.d.currency)}` : 'Güncel'}
+                      sub={`Aylık ${fmt(b.d.amount, b.d.currency)} · her ayın ${b.d.expected_day || 1}'i · ${b.baslangic.toLocaleDateString('tr-TR', { month: 'short', year: 'numeric' })}'den beri`}
+                      subColor={b.gecmisAy > 0 ? '#b42318' : undefined} />
+                  ))}
+                </Section>
+              )}
 
               <Section title="Borç" total={`−${short(borc)}`} color="#9a3412" href="/loans">
                 <Line name="Krediler" value={short(totalDebtTry)} sub={loans.map(l => l.name.replace(/ (Konut|Taşıt) Kredisi$/, '')).join(', ')} />
