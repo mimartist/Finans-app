@@ -415,7 +415,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
         if (!(y === cy && m === cm) || now.getDate() >= gun) vadesi++
         m++; if (m > 12) { m = 1; y++ }
       }
-      const tahsil = tahsilatlar.filter(t => t.debt_id === d.id).reduce((s2, t) => s2 + (Number(t.amount) || 0), 0)
+      // Başlangıçtan önceki tahsilatlar sayılmaz (başlangıç = ilk ödenmemiş ay)
+      const basStr = `${bas.getFullYear()}-${String(bas.getMonth() + 1).padStart(2, '0')}-01`
+      const tahsil = tahsilatlar.filter(t => t.debt_id === d.id && (t.transaction_date || '') >= basStr).reduce((s2, t) => s2 + (Number(t.amount) || 0), 0)
       const ay = Math.max(0, vadesi - Math.round(tahsil / d.amount))
       const buAyDahil = now.getDate() >= gun ? 1 : 0
       return { d, ay, gecmisAy: Math.max(0, ay - buAyDahil), baslangic: bas }
