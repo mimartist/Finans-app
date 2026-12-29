@@ -1,0 +1,1893 @@
+'use client'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
+import AnimatedNumber from '@/components/AnimatedNumber'
+import BottomNav from '@/components/BottomNav'
+import { supabase, fmt, daysUntil, daysUntilLabel, isDemo, authHeaders, localDateStr, isActiveInMonth, depositGain, loanNote, isLoanPayment } from '@/lib/supabase'
+import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp, IconRefresh, IconCheck, IconDollar, IconBriefcase, IconShield, IconCalendar, IconCreditCard, IconSettings, IconCash } from '@/components/Icons'
+import NotificationBell from '@/components/NotificationBell'
+import type { Account, Loan, RecurringExpense, ExchangeRate, DebtRecord, CreditCard } from '@/lib/supabase'
+import { useRouter } from 'next/navigation'
+
+type PayRecord = { id: number; amount: number; date?: string; notes?: string }
+
+type PaymentItem = {
+  id: string
+  name: string; amount: number; currency: string; day: number
+  type: string; source: 'loan' | 'recurring'; sourceId: number
+  days: number; paid: boolean; overdue: boolean
+  paidRecordId?: number
+  paidNotes?: string
+  paidAccountId?: number
+  periodYear?: number
+  periodMonth?: number
+  // Kısmi ödeme: bir kaleme aynı ay içinde birden fazla ödeme yapılabilir.
+  // paidAmount o ana kadar ödenenin toplamı, payRecords tek tek kayıtlar.
+  paidAmount: number
+  payRecords: PayRecord[]
+  // Aya özel tutar override'ı: baseAmount giderin normal tutarı,
+  // overrideId doluysa bu ay için özel bir tutar girilmiş demektir
+  baseAmount?: number
+  overrideId?: number
+}
+
+type PastUnpaidItem = PaymentItem & {
+  monthLabel: string
+  periodYear: number
+  periodMonth: number
+}
+
+type MonthKey = { year: number; month: number }
+
+const MONTH_NAMES = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık']
+
+function monthLabel(m: MonthKey) { return `${MONTH_NAMES[m.month-1]} ${m.year}` }
+function sameMonth(a: MonthKey, b: MonthKey) { return a.year === b.year && a.month === b.month }
+function monthOffset(base: MonthKey, offset: number): MonthKey {
+  const d = new Date(base.year, base.month - 1 + offset, 1)
+  return { year: d.getFullYear(), month: d.getMonth() + 1 }
+}
+
+// Mock data
+const MOCK_ACCOUNTS: Account[] = [
+  { id: 1, name: 'Ziraat TL', bank: 'Ziraat', type: 'vadesiz', currency: 'TRY', balance: 45200, is_active: true, updated_at: '' },
+  { id: 2, name: 'Garanti EUR', bank: 'Garanti', type: 'vadesiz', currency: 'EUR', balance: 3200, is_active: true, updated_at: '' },
+  { id: 3, name: 'İş Bankası USD', bank: 'Is Bankasi', type: 'vadesiz', currency: 'USD', balance: 1500, is_active: true, updated_at: '' },
+]
+const MOCK_LOANS: Loan[] = [
+  { id: 1, name: 'Konut Kredisi', bank: 'Ziraat', type: 'konut', currency: 'TRY', original_amount: 850000, remaining_amount: 620000, monthly_payment: 14500, payment_day: 15, total_installments: 120, paid_installments: 24, interest_rate: 1.89, start_date: '2024-01-15', end_date: '2034-01-15', is_active: true },
+]
+const MOCK_RECURRING: RecurringExpense[] = [
+  { id: 1, name: 'Elektrik', category: 'elektrik', amount: 350, currency: 'TRY', payment_day: 27, is_variable: true, is_active: true, remind_days_before: 3, expense_type: 'recurring' },
+  { id: 2, name: 'SGK', category: 'sgk', amount: 9000, currency: 'TRY', payment_day: 28, is_variable: false, is_active: true, remind_days_before: 3, expense_type: 'recurring' },
+  { id: 3, name: 'Muhasebe', category: 'muhasebe', amount: 3500, currency: 'TRY', payment_day: 28, is_variable: false, is_active: true, remind_days_before: 3, expense_type: 'recurring' },
+  { id: 4, name: 'Internet', category: 'internet', amount: 560, currency: 'TRY', payment_day: 13, is_variable: false, is_active: true, remind_days_before: 3, expense_type: 'recurring' },
+  { id: 5, name: 'Aidat', category: 'aidat', amount: 12000, currency: 'TRY', payment_day: 15, is_variable: false, is_active: true, remind_days_before: 3, expense_type: 'recurring' },
+  { id: 6, name: 'Cep Telefonu', category: 'gsm', amount: 1100, currency: 'TRY', payment_day: 1, is_variable: false, is_active: true, remind_days_before: 3, expense_type: 'recurring' },
+  { id: 7, name: 'Mimar Fatma', category: 'hizmet', amount: 30000, currency: 'TRY', payment_day: 30, is_variable: false, is_active: true, remind_days_before: 3, expense_type: 'one_time', expense_date: '2026-03-30' },
+  { id: 8, name: 'Su Faturası', category: 'su', amount: 250, currency: 'TRY', payment_day: 15, is_variable: true, is_active: true, remind_days_before: 3, expense_type: 'recurring' },
+]
+const MOCK_RATES: ExchangeRate = { id: 1, date: localDateStr(), usd_try: 38.5, eur_try: 41.2, btc_usd: 84500, eth_usd: 3200, gold_try: 3950 }
+
+export type DashboardView = 'bugun' | 'para' | 'plan'
+
+export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) {
+  const router = useRouter()
+  const now = new Date()
+  const currentMonth: MonthKey = { year: now.getFullYear(), month: now.getMonth() + 1 }
+
+  const [accounts, setAccounts] = useState<Account[]>([])
+  const [loans, setLoans] = useState<Loan[]>([])
+  const [recurring, setRecurring] = useState<RecurringExpense[]>([])
+  const [creditCards, setCreditCards] = useState<CreditCard[]>([])
+  const [rates, setRates] = useState<ExchangeRate | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [investTotalTry, setInvestTotalTry] = useState(0)
+  const [hisseTry, setHisseTry] = useState(0)
+  const [fonTry, setFonTry] = useState(0)
+  const [payments, setPayments] = useState<PaymentItem[]>([])
+  // İçinde olunan ayın kalemleri — hangi aya bakılırsa bakılsın değişmez (zil için)
+  const [currentPayments, setCurrentPayments] = useState<PaymentItem[]>([])
+  const [pastUnpaid, setPastUnpaid] = useState<PastUnpaidItem[]>([])
+  const [projOpen, setProjOpen] = useState(false)   // 12 aylık projeksiyon açık mı
+  // Son 6 ayın gerçekleşen (ödenen) gider toplamları — grafik için
+  const [monthlySpend, setMonthlySpend] = useState<{ name: string; tutar: number }[]>([])
+  const [allAlacak, setAllAlacak] = useState<DebtRecord[]>([])
+  // Gerçekleşen tahsilatlar (debt_transactions) — yalnızca gösterim için;
+  // projeksiyona girmez, o para zaten hesap bakiyesinde
+  const [tahsilatlar, setTahsilatlar] = useState<any[]>([])
+  // Tek seferlik giderlere yapılmış ödemeler — firmalara kalan borcu bulmak için
+  // Yatırımların tek tek güncel değeri (Para görünümü)
+  const [investList, setInvestList] = useState<{ id: number; name: string; symbol?: string; type: string; value: number; cost: number }[]>([])
+  const [planGelir, setPlanGelir] = useState(0)          // Plan: aylık iş kârı varsayımı
+  const [doneKeys, setDoneKeys] = useState<Set<string>>(new Set())  // "Geldi" animasyonu
+  const [oneTimePays, setOneTimePays] = useState<{ expense_id: number; amount: number }[]>([])
+  const [kriptoTry, setKriptoTry] = useState(0)
+  const [selectedMonth, setSelectedMonth] = useState<MonthKey>(currentMonth)
+  const [monthLoading, setMonthLoading] = useState(false)
+  const [heroExpanded, setHeroExpanded] = useState(false)
+  const [showPaid, setShowPaid] = useState(false)   // tamamlanan ödemeler açık mı
+  // Üç aylık nakit kontrol noktaları (checkpoints tablosu)
+  const [checkpoints, setCheckpoints] = useState<{ id: number; check_date: string; target_amount: number; actual_amount: number | null; actual_date: string | null; note: string | null }[]>([])
+  const [cpOpen, setCpOpen] = useState(false)
+  const [userId, setUserId] = useState<string | null>(null)
+  const [authUser, setAuthUser] = useState<{ name: string; avatarUrl: string } | null>(null)
+
+  const isCurrent = sameMonth(selectedMonth, currentMonth)
+  const isPast = selectedMonth.year < currentMonth.year || (selectedMonth.year === currentMonth.year && selectedMonth.month < currentMonth.month)
+  const isFuture = selectedMonth.year > currentMonth.year || (selectedMonth.year === currentMonth.year && selectedMonth.month > currentMonth.month)
+
+  // 6 ay geri, 12 ay ileri — ileriye dönük planlama için (yatay kaydırılır)
+  const monthPills: MonthKey[] = []
+  for (let i = -6; i <= 12; i++) monthPills.push(monthOffset(currentMonth, i))
+
+  const loadGlobal = useCallback(async () => {
+    if (isDemo) {
+      setAccounts(MOCK_ACCOUNTS); setLoans(MOCK_LOANS); setRecurring(MOCK_RECURRING)
+      setAllAlacak([]); setRates(MOCK_RATES); setInvestTotalTry(85000); setHisseTry(52000); setFonTry(33000); setKriptoTry(22000)
+      return { accs: MOCK_ACCOUNTS, lnsList: MOCK_LOANS, recList: MOCK_RECURRING }
+    }
+    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs] = await Promise.all([
+      supabase.from('accounts').select('*').eq('is_active', true),
+      supabase.from('loans').select('*').eq('is_active', true),
+      supabase.from('recurring_expenses').select('*').eq('is_active', true).order('payment_day'),
+      supabase.from('exchange_rates').select('*').order('date', { ascending: false }).limit(1),
+      supabase.from('investment_snapshots').select('investment_id, total_value_try, snapshot_date').order('snapshot_date', { ascending: false }),
+      supabase.from('debt_records').select('*').eq('type', 'alacak').eq('is_settled', false),
+      supabase.from('investment_snapshots').select('*, investments!inner(platform, type, is_active)').eq('investments.is_active', true).in('investments.platform', ['Binance']).order('snapshot_date', { ascending: false }),
+      supabase.from('credit_cards').select('*').eq('is_active', true),
+      supabase.from('investments').select('*').eq('is_active', true),
+      // Gerçekleşen tahsilatlar — beklenen gelirden ayrı gösterilir
+      supabase.from('debt_transactions').select('*, debt_records(person_name, description)').eq('type', 'tahsilat'),
+    ])
+    const ratesData = rt?.[0] || null
+    setAccounts(acc || []); setLoans(lns || []); setRecurring(rec || []); setAllAlacak(recAlacak || []); setRates(ratesData); setCreditCards(crds || [])
+    setTahsilatlar(tahs?.data || [])
+    // Tablo henüz kurulmadıysa hata döner; kart gizli kalır
+    const { data: cps } = await supabase.from('checkpoints').select('*').order('check_date')
+    setCheckpoints((cps || []).map((c: any) => ({ ...c, target_amount: Number(c.target_amount) || 0, actual_amount: c.actual_amount == null ? null : Number(c.actual_amount) })))
+    const oneTimeIds = (rec || []).filter((r: any) => r.expense_type === 'one_time').map((r: any) => r.id)
+    if (oneTimeIds.length > 0) {
+      const { data: otp } = await supabase.from('recurring_payments').select('expense_id, amount').in('expense_id', oneTimeIds)
+      setOneTimePays((otp || []).map((p: any) => ({ expense_id: p.expense_id, amount: Number(p.amount) || 0 })))
+    } else setOneTimePays([])
+    const seen = new Set<number>()
+    const latestSnaps = (snaps || []).filter((sn: any) => { if (seen.has(sn.investment_id)) return false; seen.add(sn.investment_id); return true })
+    const snapMap = new Map<number, number>()
+    latestSnaps.forEach((sn: any) => snapMap.set(sn.investment_id, sn.total_value_try || 0))
+    setInvestTotalTry(latestSnaps.reduce((s: number, sn: any) => s + (sn.total_value_try || 0), 0))
+    const latestByInvestment = (cryptoSnaps || []).reduce((acc: Record<number, any>, snap: any) => { if (!acc[snap.investment_id]) acc[snap.investment_id] = snap; return acc }, {} as Record<number, any>)
+    setKriptoTry(Object.values(latestByInvestment).reduce((s: number, snap: any) => s + (snap.total_value_try || 0), 0))
+    // Calculate investment values by type from investments table directly
+    const _toTry = (amount: number, currency: string) => currency === 'EUR' ? amount * (ratesData?.eur_try || 0) : currency === 'USD' ? amount * (ratesData?.usd_try || 0) : amount
+    let _hisse = 0, _fon = 0, _kripto = 0
+    ;(invs || []).forEach((inv: any) => {
+      const snapVal = snapMap.get(inv.id)
+      const val = snapVal || _toTry(inv.quantity * inv.avg_cost, inv.currency)
+      if (inv.type === 'hisse') _hisse += val
+      else if (inv.type === 'fon') _fon += val
+      else if (inv.type === 'kripto') _kripto += val
+    })
+    setHisseTry(_hisse); setFonTry(_fon)
+    setInvestList((invs || []).map((inv: any) => ({
+      id: inv.id, name: inv.name, symbol: inv.symbol, type: inv.type,
+      value: snapMap.get(inv.id) || _toTry(inv.quantity * inv.avg_cost, inv.currency),
+      cost: _toTry(inv.quantity * inv.avg_cost, inv.currency),
+    })))
+    if (_kripto > 0) setKriptoTry(_kripto)
+    return { accs: acc || [], lnsList: lns || [], recList: rec || [] }
+  }, [])
+
+  const loadMonth = useCallback(async (m: MonthKey, lnsList: Loan[], recList: RecurringExpense[]) => {
+    let paidList: any[] = []
+    let ccStatements: any[] = []
+    let ccCards: any[] = []
+    let overrideList: any[] = []
+    if (!isDemo) {
+      const [{ data: paid }, { data: stmts }, { data: crds }, ovr] = await Promise.all([
+        supabase.from('recurring_payments').select('*').eq('period_year', m.year).eq('period_month', m.month).eq('is_paid', true),
+        supabase.from('credit_card_statements').select('*').eq('period_year', m.year).eq('period_month', m.month),
+        supabase.from('credit_cards').select('*').eq('is_active', true),
+        // Aya özel tutar override'ları (tablo henüz migrate edilmemişse sessizce boş geç)
+        supabase.from('recurring_expense_overrides').select('*').eq('period_year', m.year).eq('period_month', m.month),
+      ])
+      paidList = paid || []
+      ccStatements = stmts || []
+      ccCards = crds || []
+      overrideList = ovr?.data || []
+    }
+    const overrideFor = (expenseId: number) => overrideList.find((o: any) => o.expense_id === expenseId)
+    const now = new Date()
+    const isCurrentMonth = m.year === now.getFullYear() && m.month === now.getMonth() + 1
+    const todayDay = isCurrentMonth ? now.getDate() : 32
+
+    // Bir kaleme aynı ay içinde birden fazla ödeme yapılmış olabilir (kısmi
+    // ödeme). Tamamı ödenmiş sayılması için toplamın tutarı karşılaması gerekir.
+    const toRecords = (rows: any[]): PayRecord[] => rows
+      .map(p => ({ id: p.id, amount: Number(p.amount) || 0, date: p.paid_date, notes: p.notes }))
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.id - b.id)
+    const sumOf = (recs: PayRecord[]) => recs.reduce((s, r) => s + r.amount, 0)
+    const isSettled = (recs: PayRecord[], amount: number) =>
+      recs.length > 0 && (amount > 0 ? sumOf(recs) >= amount - 0.01 : true)
+
+    const loanItems: PaymentItem[] = lnsList.filter(l => l.payment_day && isActiveInMonth(l.start_date, l.end_date, m.year, m.month)).map(l => {
+      const recs = toRecords(paidList.filter(p => isLoanPayment(p, l.id)))
+      const isPaid = isSettled(recs, l.monthly_payment)
+      return { id: `loan_${l.id}`, name: l.name, amount: l.monthly_payment, currency: l.currency, day: l.payment_day, type: 'kredi', source: 'loan' as const, sourceId: l.id, days: isCurrentMonth ? daysUntil(l.payment_day) : 0, paid: isPaid, overdue: isCurrentMonth && !isPaid && l.payment_day < todayDay, paidRecordId: recs[0]?.id, paidNotes: recs[0]?.notes, paidAmount: sumOf(recs), payRecords: recs }
+    })
+
+    const expItems: PaymentItem[] = recList.filter(r => {
+      if (!r.payment_day || r.category === 'nakit') return false
+      if (r.expense_type === 'one_time' && r.expense_date) { const d = new Date(r.expense_date); return d.getFullYear() === m.year && d.getMonth() + 1 === m.month }
+      if (r.end_date) { const end = new Date(r.end_date); if (new Date(m.year, m.month - 1, 1) > end) return false }
+      return true
+    }).map(r => {
+      const recs = toRecords(paidList.filter(p => p.expense_id === r.id))
+      // Bu ay için özel tutar girilmişse onu kullan, yoksa giderin normal tutarı
+      const ovr = overrideFor(r.id)
+      const amount = ovr ? Number(ovr.amount) : r.amount
+      const isPaid = isSettled(recs, amount)
+      return { id: `exp_${r.id}`, name: r.name, amount, currency: r.currency, day: r.payment_day!, type: r.category, source: 'recurring' as const, sourceId: r.id, days: isCurrentMonth ? daysUntil(r.payment_day!) : 0, paid: isPaid, overdue: isCurrentMonth && !isPaid && r.payment_day! < todayDay, paidRecordId: recs[0]?.id, paidNotes: recs[0]?.notes, paidAmount: sumOf(recs), payRecords: recs, baseAmount: r.amount, overrideId: ovr?.id }
+    })
+
+    const ccItems: PaymentItem[] = ccCards.map((card: any) => {
+      const stmt = ccStatements.find((s: any) => s.card_id === card.id)
+      const dueDay = card.due_day || 10
+      const amount = stmt?.total_amount || 0
+      const days = isCurrentMonth ? daysUntil(dueDay) : 0
+      const recs = toRecords(paidList.filter(p => p.notes === `cc_${card.id}`))
+      const isPaid = stmt?.is_paid || isSettled(recs, amount)
+      // Ekstresi girilmemiş / borcu olmayan kart ödeme listesinde yer kaplamasın
+      if (amount === 0 && !isPaid) return null
+      return {
+        id: `cc_${card.id}`, name: card.name || 'Kredi Kartı', amount,
+        currency: card.currency || 'TRY', day: dueDay, type: 'kredi_karti',
+        source: 'recurring' as const, sourceId: card.id,
+        days, paid: isPaid,
+        overdue: isCurrentMonth && !isPaid && dueDay < todayDay && amount > 0,
+        paidRecordId: recs[0]?.id, paidNotes: recs[0]?.notes,
+        paidAmount: sumOf(recs), payRecords: recs,
+      }
+    }).filter(Boolean) as PaymentItem[]
+
+    // Takvim sırası: ayın günü küçükten büyüğe. Ödenmiş/ödenmemiş ayrımı zaten
+    // ayrı listelerde yapıldığı için burada tür önceliği uygulanmaz.
+    const monthItems = [...loanItems, ...expItems, ...ccItems].sort((a, b) => a.day - b.day)
+    setPayments(monthItems)
+    // Zil her zaman İÇİNDE OLUNAN ayı gösterir — başka bir aya bakarken
+    // o ayın kalemleri "bugün" diye bildirilmemeli
+    if (isCurrentMonth) setCurrentPayments(monthItems)
+
+    // Load past unpaid payments (only when viewing current month)
+    if (isCurrentMonth && !isDemo) {
+      const pastItems: PastUnpaidItem[] = []
+      const spendHistory: { name: string; tutar: number }[] = []
+      for (let i = 1; i <= 6; i++) {
+        const pm = monthOffset(m, -i)
+        const [{ data: pastPaid }, pastOvr] = await Promise.all([
+          supabase.from('recurring_payments').select('*').eq('period_year', pm.year).eq('period_month', pm.month).eq('is_paid', true),
+          // O aya özel tutarlar — bu liste de baz tutarı değil girilen tutarı
+          // esas almalı, yoksa tutarı düşürülmüş bir ay hiç kapanmaz
+          supabase.from('recurring_expense_overrides').select('*').eq('period_year', pm.year).eq('period_month', pm.month),
+        ])
+        const pastPaidList = pastPaid || []
+        const pastOvrList = pastOvr?.data || []
+        const pastAmountFor = (r: any) => {
+          const o = pastOvrList.find((x: any) => x.expense_id === r.id)
+          return o ? Number(o.amount) : r.amount
+        }
+        const pmLabel = `${MONTH_NAMES[pm.month - 1]} ${pm.year}`
+        // Kayıt bu aydan sonra başladıysa o ay için "ödenmemiş" sayma
+        const monthEnd = new Date(pm.year, pm.month, 0)
+
+        // Grafik: geçen 5 ayın gerçekleşen ödeme toplamı
+        if (i <= 5) {
+          spendHistory.unshift({
+            name: new Date(pm.year, pm.month - 1, 1).toLocaleDateString('tr-TR', { month: 'short' }),
+            tutar: Math.round(pastPaidList.reduce((s: number, p: any) => s + (p.amount || 0), 0)),
+          })
+        }
+
+        lnsList.filter(l => l.payment_day && isActiveInMonth(l.start_date, l.end_date, pm.year, pm.month)).forEach(l => {
+          const recs = toRecords(pastPaidList.filter((p: any) => isLoanPayment(p, l.id)))
+          if (!isSettled(recs, l.monthly_payment)) {
+            pastItems.push({
+              id: `past_loan_${l.id}_${pm.year}_${pm.month}`,
+              name: l.name, amount: l.monthly_payment, currency: l.currency, day: l.payment_day,
+              type: 'kredi', source: 'loan', sourceId: l.id,
+              days: 0, paid: false, overdue: true,
+              paidAmount: sumOf(recs), payRecords: recs,
+              monthLabel: pmLabel, periodYear: pm.year, periodMonth: pm.month,
+            })
+          }
+        })
+
+        recList.filter(r => {
+          if (!r.payment_day || r.category === 'nakit') return false
+          if (r.expense_type === 'one_time') return false
+          if (r.end_date) { const end = new Date(r.end_date); if (new Date(pm.year, pm.month - 1, 1) > end) return false }
+          const createdAt = (r as any).created_at ? new Date((r as any).created_at) : null
+          if (createdAt && createdAt > monthEnd) return false
+          return true
+        }).forEach(r => {
+          const recs = toRecords(pastPaidList.filter((p: any) => p.expense_id === r.id))
+          const tutar = pastAmountFor(r)
+          if (!isSettled(recs, tutar)) {
+            pastItems.push({
+              id: `past_exp_${r.id}_${pm.year}_${pm.month}`,
+              name: r.name, amount: tutar, currency: r.currency, day: r.payment_day!,
+              type: r.category, source: 'recurring', sourceId: r.id,
+              days: 0, paid: false, overdue: true,
+              paidAmount: sumOf(recs), payRecords: recs,
+              baseAmount: r.amount,
+              overrideId: pastOvrList.find((x: any) => x.expense_id === r.id)?.id,
+              monthLabel: pmLabel, periodYear: pm.year, periodMonth: pm.month,
+            })
+          }
+        })
+      }
+      // Grafiğin son çubuğu: bu ay şimdiye kadar ödenenler
+      spendHistory.push({
+        name: new Date(m.year, m.month - 1, 1).toLocaleDateString('tr-TR', { month: 'short' }),
+        tutar: Math.round(paidList.reduce((s: number, p: any) => s + (p.amount || 0), 0)),
+      })
+      setMonthlySpend(spendHistory)
+      setPastUnpaid(pastItems)
+    } else {
+      setPastUnpaid([])
+    }
+  }, [])
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUserId(session?.user?.id ?? null)
+      if (session?.user) {
+        setAuthUser({
+          name: session.user.user_metadata?.full_name || '',
+          avatarUrl: session.user.user_metadata?.avatar_url || '',
+        })
+      }
+    })
+    ;(async () => { const { lnsList, recList } = await loadGlobal(); await loadMonth(currentMonth, lnsList, recList); setLoading(false) })()
+  }, []) // eslint-disable-line
+
+  const initialLoadDone = useRef(false)
+  useEffect(() => { if (!initialLoadDone.current) { initialLoadDone.current = true; return }; if (loans.length === 0 && recurring.length === 0) return; setMonthLoading(true); loadMonth(selectedMonth, loans, recurring).then(() => setMonthLoading(false)) }, [selectedMonth]) // eslint-disable-line
+
+  const reloadAll = useCallback(async () => { const { lnsList, recList } = await loadGlobal(); await loadMonth(selectedMonth, lnsList, recList) }, [loadGlobal, loadMonth, selectedMonth])
+
+  const eurTry = rates?.eur_try || 0, usdTry = rates?.usd_try || 0
+  const toTry = (amount: number, currency: string) => currency === 'EUR' ? amount * eurTry : currency === 'USD' ? amount * usdTry : amount
+
+  const cashTry = accounts.reduce((s, a) => s + toTry(a.balance, a.currency), 0)
+  // Varlık toplamına yalnızca TEK SEFERLİK alacaklar girer. Tekrarlayan
+  // alacaklar (maaş, kira yardımı) aylık gelirdir; bir aylık tutarlarını
+  // varlık saymak, para hesaba geçtiği anda aynı parayı iki kez saymak olur —
+  // gelir tarafında zaten projeksiyona ve simülasyona giriyorlar.
+  const alacakTry = allAlacak
+    .filter(d => !d.is_recurring)
+    .reduce((s, d) => s + toTry(d.amount, d.currency), 0)
+
+  // Vadesi geçmiş ya da 14 gün içinde dolacak tek seferlik alacaklar.
+  // Giderlerdeki "Geçmiş Ödenmemiş" bölümünün alacak tarafındaki karşılığı.
+  const alacakAlerts = useMemo(() => {
+    const bugun = new Date(); bugun.setHours(0, 0, 0, 0)
+    return allAlacak
+      .filter(d => !d.is_recurring && d.due_date && !d.is_settled)
+      .map(d => {
+        const vade = new Date(d.due_date!); vade.setHours(0, 0, 0, 0)
+        const fark = Math.round((vade.getTime() - bugun.getTime()) / 86400000)
+        return { ...d, gecikti: fark < 0, gunFarki: Math.abs(fark), siraFark: fark }
+      })
+      .filter(d => d.siraFark <= 14)
+      .sort((a, b) => a.siraFark - b.siraFark)
+  }, [allAlacak])
+  // Firmalara / tedarikçilere yapılacak ödemeler: bu aydan itibaren vadesi
+  // gelen, tamamı ödenmemiş tek seferlik giderler. Alacakların karşılığı —
+  // alacak varlığa giriyorsa bu da borç tarafına girmeli.
+  const odenecekler = useMemo(() => {
+    const ayBasi = `${currentMonth.year}-${String(currentMonth.month).padStart(2, '0')}-01`
+    const bugun = new Date(); bugun.setHours(0, 0, 0, 0)
+    return recurring
+      .filter(r => r.expense_type === 'one_time' && r.expense_date && r.expense_date >= ayBasi)
+      .map(r => {
+        const odenen = oneTimePays.filter(p => p.expense_id === r.id).reduce((s, p) => s + p.amount, 0)
+        const kalan = r.amount - odenen
+        const vade = new Date(r.expense_date!); vade.setHours(0, 0, 0, 0)
+        const fark = Math.round((vade.getTime() - bugun.getTime()) / 86400000)
+        return { id: r.id, name: r.name, currency: r.currency, kalan, odenen, date: r.expense_date!, fark }
+      })
+      .filter(o => o.kalan > 0.01)
+      .sort((a, b) => a.date.localeCompare(b.date))
+  }, [recurring, oneTimePays]) // eslint-disable-line
+  const odenecekTry = odenecekler.reduce((s, o) => s + toTry(o.kalan, o.currency), 0)
+  const ayBasiSonraki = `${monthOffset(currentMonth, 1).year}-${String(monthOffset(currentMonth, 1).month).padStart(2, '0')}-01`
+  const sonrakiOdenecekler = odenecekler.filter(o => o.date >= ayBasiSonraki)
+  const allInvestTry = hisseTry + fonTry + kriptoTry
+  const totalAssetsTry = cashTry + (allInvestTry > 0 ? allInvestTry : investTotalTry) + alacakTry
+  const tryTotal = accounts.filter(a => a.currency === 'TRY').reduce((s, a) => s + a.balance, 0)
+  const eurTotal = accounts.filter(a => a.currency === 'EUR' && a.type !== 'kripto').reduce((s, a) => s + a.balance, 0)
+  const usdTotal = accounts.filter(a => a.currency === 'USD').reduce((s, a) => s + a.balance, 0)
+  const totalDebtTry = loans.reduce((s, l) => s + toTry(l.remaining_amount || 0, l.currency), 0)
+  const monthlyTotalAll = payments.reduce((s, p) => s + toTry(p.amount, p.currency), 0)
+  // Belirli bir ayın düzenli yükümlülüğü: yalnızca o ay GERÇEKTEN aktif olan
+  // taksit planları ve giderler. Henüz başlamamış (Yalova Arsa → Ekim) veya
+  // bitmiş (araç kirası → Aralık) kalemler sayılmaz.
+  const monthlyObligation = useCallback((y: number, mo: number) => {
+    const loanSum = loans
+      .filter(l => l.payment_day && isActiveInMonth(l.start_date, l.end_date, y, mo))
+      .reduce((s, l) => s + toTry(l.monthly_payment, l.currency), 0)
+    const expSum = recurring
+      .filter(r => r.payment_day && r.category !== 'nakit' && r.expense_type !== 'one_time'
+        && isActiveInMonth(null, r.end_date, y, mo))
+      .reduce((s, r) => s + toTry(r.amount, r.currency), 0)
+    return loanSum + expSum
+  }, [loans, recurring, eurTry, usdTry]) // eslint-disable-line
+
+  // Tek seferlik giderler (perde, yaz ekstra vb.) o aya düşüyorsa
+  const oneTimeForMonth = useCallback((y: number, mo: number) =>
+    recurring
+      .filter(r => r.expense_type === 'one_time' && r.expense_date)
+      .filter(r => { const d = new Date(r.expense_date!); return d.getFullYear() === y && d.getMonth() + 1 === mo })
+      .reduce((s, r) => s + toTry(r.amount, r.currency), 0)
+  , [recurring, eurTry, usdTry]) // eslint-disable-line
+
+  // İçinde olunan ayda zaten ödenmiş tutar. Nakit bakiyesi bu ödemeleri
+  // yansıttığı için ilk ayın giderinden düşülür; yoksa aynı para iki kez sayılır.
+  const currentPaidTotal = currentPayments.reduce((s, p) => s + toTry(p.paidAmount, p.currency), 0)
+
+  // Belirli bir ayın gelir kalemleri:
+  //   1) her ay tekrarlayan alacaklar (maaş, kira yardımı)
+  //   2) vadesi o ay dolan mevduatların faiz getirisi
+  //   3) vade tarihi o aya düşen tek seferlik alacaklar (Zanzibar, araç güvence…)
+  const incomeItemsForMonth = useCallback((y: number, mo: number) => {
+    const items: { id: string; name: string; amount: number; currency: string; kind: 'duzenli' | 'mevduat' | 'alacak'; day?: number; debtId?: number }[] = []
+
+    allAlacak.filter(d => d.is_recurring).forEach(d => items.push({
+      id: `inc_rec_${d.id}`,
+      name: d.person_name, amount: d.amount, currency: d.currency,
+      kind: 'duzenli', day: d.expected_day, debtId: d.id,
+    }))
+
+    accounts.filter(a => a.type === 'vadeli' && a.maturity_date).forEach(a => {
+      const dt = new Date(a.maturity_date!)
+      if (dt.getFullYear() !== y || dt.getMonth() + 1 !== mo) return
+      const gain = depositGain(a)
+      if (gain) items.push({
+        id: `inc_dep_${a.id}`,
+        name: `${a.name} · faiz getirisi`, amount: gain, currency: a.currency,
+        kind: 'mevduat', day: dt.getDate(),
+      })
+    })
+
+    allAlacak.filter(d => !d.is_recurring && d.due_date).forEach(d => {
+      const dt = new Date(d.due_date!)
+      if (dt.getFullYear() !== y || dt.getMonth() + 1 !== mo) return
+      items.push({
+        id: `inc_one_${d.id}`,
+        name: d.person_name + (d.description ? ` · ${d.description}` : ''),
+        amount: d.amount, currency: d.currency, kind: 'alacak', day: dt.getDate(), debtId: d.id,
+      })
+    })
+
+    return items.sort((a, b) => (a.day ?? 32) - (b.day ?? 32))
+  }, [allAlacak, accounts]) // eslint-disable-line
+
+  const incomeForMonth = useCallback((y: number, mo: number) =>
+    incomeItemsForMonth(y, mo).reduce((s, i) => s + toTry(i.amount, i.currency), 0)
+  , [incomeItemsForMonth]) // eslint-disable-line
+
+  // ── MEVDUAT SİMÜLASYONU ─────────────────────────────────────────────────
+  // 12 aylık projeksiyon parayı ölü kabul eder: sadece harcanır. Burada para
+  // vadede kalmaya devam eder, her ay faiz işler ve gerektiği kadarı çekilir.
+  // Simülasyonda mevduat faizi AYRICA gelir olarak sayılmaz (vade sonu getirisi
+  // burada aylık faiz olarak zaten modelleniyor) — yoksa çift sayılırdı.
+  const incomeExDeposit = useCallback((y: number, mo: number) =>
+    incomeItemsForMonth(y, mo)
+      .filter(i => i.kind !== 'mevduat')
+      .reduce((s, i) => s + toTry(i.amount, i.currency), 0)
+  , [incomeItemsForMonth]) // eslint-disable-line
+
+  // Varsayılan faiz: mevduatların bakiye ağırlıklı brüt oranı, stopaj sonrası
+  const grossDepositRate = useMemo(() => {
+    const deps = accounts.filter(a => a.type === 'vadeli' && a.interest_rate)
+    const total = deps.reduce((s, a) => s + toTry(a.balance, a.currency), 0)
+    if (!total) return 0
+    return deps.reduce((s, a) => s + toTry(a.balance, a.currency) * (a.interest_rate || 0), 0) / total
+  }, [accounts, eurTry, usdTry]) // eslint-disable-line
+
+  const [simOpen, setSimOpen] = useState(false)
+  const [simRate, setSimRate] = useState('')        // net yıllık faiz (%) — boş = varsayılan
+  // Stopaj %17,5 — bankanın verdiği vade sonu rakamlarından doğrulandı
+  // (üç mevduatın üçü de 32 gün · 365 gün bazı · 0,825 net çarpanı)
+  const [simStopaj, setSimStopaj] = useState('17.5')
+  const [simExtra, setSimExtra] = useState('0')     // aylık ek gelir (₺)
+  const [simInflation, setSimInflation] = useState('0') // yıllık gider artışı (%)
+  // Hisse ve fonlar da gerektiğinde bozulabilir — varsayılan olarak dahil
+  const [simWithInvest, setSimWithInvest] = useState(true)
+
+  const num = (s: string) => { const v = parseFloat(s.replace(',', '.')); return isNaN(v) ? 0 : v }
+  const defaultNetRate = grossDepositRate * (1 - num(simStopaj) / 100)
+  const netRate = simRate === '' ? defaultNetRate : num(simRate)
+
+  const SIM_MAX_MONTHS = 360 // 30 yıl — bundan sonrası "tükenmiyor" sayılır
+
+  // Vadeli hesaplardaki tutar faiz işler; vadesiz TL/döviz ve yatırımlar işlemez.
+  // Harcama sırası: önce faiz getirmeyenler, mevduat en son kırılır.
+  const depositTry = useMemo(() =>
+    accounts.filter(a => a.type === 'vadeli').reduce((s, a) => s + toTry(a.balance, a.currency), 0)
+  , [accounts, eurTry, usdTry]) // eslint-disable-line
+  const investTry = allInvestTry > 0 ? allInvestTry : investTotalTry
+
+  const runSim = useCallback((annualNetPct: number, isGeliri?: number) => {
+    const monthlyRate = annualNetPct / 100 / 12
+    const infl = num(simInflation) / 100
+    const extra = isGeliri ?? num(simExtra)
+    // Faiz işlemeyen kova: vadesiz hesaplar (+ istenirse hisse/fon)
+    let idle = Math.max(0, cashTry - depositTry) + (simWithInvest ? investTry : 0)
+    let deposit = depositTry
+    let interestTotal = 0
+    const marks: { m: MonthKey; balance: number; interestYear: number }[] = []
+    const series: number[] = []   // her ay sonu bakiye (Plan grafiği için)
+    let interestYear = 0
+
+    for (let i = 0; i < SIM_MAX_MONTHS; i++) {
+      const m = monthOffset(currentMonth, i)
+      const growth = Math.pow(1 + infl, i / 12)
+      let out = (monthlyObligation(m.year, m.month) + oneTimeForMonth(m.year, m.month)) * growth
+      if (i === 0) out = Math.max(0, out - currentPaidTotal)
+      const income = incomeExDeposit(m.year, m.month) + extra
+      const interest = deposit > 0 ? deposit * monthlyRate : 0
+      deposit += interest
+      interestTotal += interest
+      interestYear += interest
+
+      const net = income - out
+      if (net >= 0) idle += net
+      else {
+        let need = -net
+        const fromIdle = Math.min(idle, need)
+        idle -= fromIdle; need -= fromIdle
+        deposit -= need            // nakit bitince mevduat kırılır
+      }
+      const balance = idle + deposit
+      series.push(balance)
+
+      if (balance <= 0) {
+        marks.push({ m, balance: 0, interestYear })
+        return { months: i + 1, endMonth: m, marks, interestTotal, finalBalance: 0, series }
+      }
+      if ((i + 1) % 12 === 0) {
+        marks.push({ m, balance, interestYear })
+        interestYear = 0
+      }
+    }
+    return { months: null, endMonth: null, marks, interestTotal, finalBalance: idle + deposit, series }
+  }, [cashTry, depositTry, investTry, simWithInvest, currentMonth, currentPaidTotal, monthlyObligation, oneTimeForMonth, incomeExDeposit, simInflation, simExtra]) // eslint-disable-line
+
+  // ── 12 AYLIK PROJEKSİYON ────────────────────────────────────────────────
+  // Simülasyonla aynı model (aynı başlangıç parası, aynı faiz, aynı ilk ay
+  // düzeltmesi): iki ekran ve "ne kadar dayanırım" aynı ayı göstersin.
+
+  const projection = useMemo(() => {
+    const rows: { m: MonthKey; out: number; income: number; faiz: number; net: number; cumulative: number }[] = []
+    // İki kova: mevduat faiz işler, vadesiz/döviz işlemez. Harcama önce faiz
+    // getirmeyenden karşılanır, mevduat en son kırılır — faiz de bakiye
+    // azaldıkça kendiliğinden azalır.
+    let mevduat = depositTry
+    let bos = Math.max(0, cashTry - depositTry) + investTry
+    const aylikFaiz = netRate / 100 / 12
+    for (let i = 0; i < 12; i++) {
+      const m = monthOffset(currentMonth, i)
+      let out = monthlyObligation(m.year, m.month) + oneTimeForMonth(m.year, m.month)
+      if (i === 0) out = Math.max(0, out - currentPaidTotal)
+      // Vade sonu getirisi ayrıca gelir sayılmaz — aylık faiz zaten onu modelliyor
+      const income = incomeExDeposit(m.year, m.month)
+      const faiz = mevduat > 0 ? mevduat * aylikFaiz : 0
+      mevduat += faiz
+      const net = income + faiz - out
+      const akis = income - out
+      if (akis >= 0) bos += akis
+      else {
+        let ihtiyac = -akis
+        const a = Math.min(bos, ihtiyac); bos -= a; ihtiyac -= a
+        mevduat -= ihtiyac
+      }
+      const cumulative = bos + mevduat
+      rows.push({ m, out, income, faiz, net, cumulative })
+    }
+    return rows
+  }, [cashTry, depositTry, investTry, netRate, currentPaidTotal, incomeExDeposit, monthlyObligation, oneTimeForMonth]) // eslint-disable-line
+
+  // Nakit hangi ay tükeniyor (yoksa null)
+  const depletionMonth = projection.find(r => r.cumulative < 0)?.m ?? null
+
+  const sim = useMemo(() => runSim(netRate), [runSim, netRate])
+  // Hiç yeni iş gelmezse (Bugün kartı) ve Plan'da seçilen aylık iş kârıyla
+  const simZero = useMemo(() => runSim(netRate, 0), [runSim, netRate])
+  const simPlan = useMemo(() => runSim(netRate, planGelir), [runSim, netRate, planGelir])
+
+  // 34 → "2 yıl 10 ay"
+  const durationLabel = (months: number | null) => {
+    if (months === null) return '30+ yıl'
+    const y = Math.floor(months / 12), mo = months % 12
+    if (y === 0) return `${mo} ay`
+    if (mo === 0) return `${y} yıl`
+    return `${y} yıl ${mo} ay`
+  }
+
+  // Projeksiyon tahmindir — kuruş göstermek hem yanıltıcı hem de dar ekranda
+  // sütunları taşırıyor. Tam tutar: ₺446.978 · kısa tutar: 447k / 4,1M
+  const projAmt = (n: number) => '₺' + Math.round(n).toLocaleString('tr-TR')
+  const projShort = (n: number) => {
+    const sign = n < 0 ? '−' : ''
+    const abs = Math.abs(n)
+    if (abs >= 1000000) return sign + '₺' + (abs / 1000000).toFixed(1).replace('.', ',') + 'M'
+    if (abs >= 1000) return sign + '₺' + Math.round(abs / 1000) + 'k'
+    return sign + '₺' + Math.round(abs)
+  }
+
+  const unpaidPayments = payments.filter(p => !p.paid)
+  const paidPayments = payments.filter(p => p.paid)
+  const overduePayments = payments.filter(p => p.overdue)
+  const totalObligation = payments.reduce((s, p) => s + toTry(p.amount, p.currency), 0)
+  // Kısmi ödemeler de sayılır: ödenen = her kalemde o ana kadar ödenen toplam,
+  // kalan = tutar eksi ödenen (hiçbiri eksiye düşmez)
+  const paidTotal = payments.reduce((s, p) => s + toTry(p.paidAmount, p.currency), 0)
+  const remainingTotal = payments.reduce((s, p) => s + toTry(Math.max(0, p.amount - p.paidAmount), p.currency), 0)
+  const paidPct = totalObligation > 0 ? Math.min(100, Math.round((paidTotal / totalObligation) * 100)) : 0
+
+  // Seçili ayın kasaya giren parası: beklenen gelirler + o ay fiilen yapılan
+  // tahsilatlar. Net, ayın kasada artıya mı eksiye mi kapandığını gösterir.
+  const ayTahsilat = tahsilatlar
+    .filter(t => {
+      if (!t.transaction_date) return false
+      const d = new Date(t.transaction_date)
+      return d.getFullYear() === selectedMonth.year && d.getMonth() + 1 === selectedMonth.month
+    })
+    .reduce((s2, t) => s2 + toTry(t.amount || 0, t.currency || 'TRY'), 0)
+  // Bu ay zaten tahsil edilmiş bir alacak "beklenen" olarak bir daha sayılmaz
+  const ayTahsilEdilenIds = new Set(tahsilatlar
+    .filter(t => {
+      if (!t.transaction_date) return false
+      const d = new Date(t.transaction_date)
+      return d.getFullYear() === selectedMonth.year && d.getMonth() + 1 === selectedMonth.month
+    })
+    .map(t => t.debt_id))
+  const ayBeklenen = incomeItemsForMonth(selectedMonth.year, selectedMonth.month)
+    .filter(i => !i.debtId || !ayTahsilEdilenIds.has(i.debtId))
+  const ayGelir = ayTahsilat + ayBeklenen.reduce((s2, i) => s2 + toTry(i.amount, i.currency), 0)
+  // Ayın neti: kasaya giren (tahsil edilen + beklenen) eksi o ayın bütün ödemeleri
+  const ayNet = ayGelir - totalObligation
+
+  // Gerçek veri: son 6 ayın ödenen toplamları (demo/ilk yüklemede bu ayın yükümlülüğü gösterilir)
+  const chartData = monthlySpend.length > 0
+    ? monthlySpend
+    : Array.from({ length: 6 }, (_, i) => {
+        const d = new Date(); d.setMonth(d.getMonth() - (5 - i))
+        return { name: d.toLocaleDateString('tr-TR', { month: 'short' }), tutar: Math.round(monthlyTotalAll) }
+      })
+
+  const defaultAccountId = () => accounts.find(a => /garanti/i.test(a.bank || ''))?.id ?? accounts[0]?.id ?? null
+
+  const [payModal, setPayModal] = useState<PaymentItem | null>(null)
+  const [payAccountId, setPayAccountId] = useState<number | null>(null)
+  const [payMethod, setPayMethod] = useState<'hesap' | 'kredi_karti' | 'nakit'>('hesap')
+  // Ödeme tutarı düzenlenebilir — kalan tutardan azı girilirse kısmi ödeme olur
+  const [payAmount, setPayAmount] = useState('')
+  const [deletingRecId, setDeletingRecId] = useState<number | null>(null)
+  // Alacak erteleme: vade tarihini ileri taşır, eski vadeyi nota yazar
+  const [erteleModal, setErteleModal] = useState<any | null>(null)
+  const [erteleDate, setErteleDate] = useState('')
+  const [erteleSaving, setErteleSaving] = useState(false)
+
+  async function handleErtele() {
+    if (!erteleModal || !erteleDate) return
+    setErteleSaving(true)
+    const eski = erteleModal.due_date
+    const not = `${erteleModal.notes ? erteleModal.notes + ' · ' : ''}${eski} tarihinden ${erteleDate}'e ertelendi`
+    const { error } = await supabase.from('debt_records')
+      .update({ due_date: erteleDate, notes: not }).eq('id', erteleModal.id)
+    setErteleSaving(false)
+    if (error) { alert('Hata: ' + error.message); return }
+    setErteleModal(null); setErteleDate('')
+    await reloadAll()
+  }
+  const [payCardId, setPayCardId] = useState<number | null>(null)
+  const [paying, setPaying] = useState(false)
+  const [undoConfirm, setUndoConfirm] = useState<PaymentItem | null>(null)
+  const [undoing, setUndoing] = useState(false)
+
+  // Aya özel tutar düzenleme (ör. Garanti KK normalde 125.000, bu ay 200.000)
+  const [amountModal, setAmountModal] = useState<PaymentItem | null>(null)
+  const [amountInput, setAmountInput] = useState('')
+  const [amountSaving, setAmountSaving] = useState(false)
+
+  function openAmountModal(p: PaymentItem) {
+    setAmountModal(p)
+    setAmountInput(String(p.amount ?? ''))
+  }
+
+  // Bu ayın tutarını kaydet (upsert) — giderin normal tutarına dokunmaz
+  async function handleAmountSave() {
+    if (!amountModal) return
+    const value = parseFloat(amountInput.replace(',', '.'))
+    if (isNaN(value) || value < 0) { alert('Geçerli bir tutar girin'); return }
+    setAmountSaving(true)
+    const year = amountModal.periodYear ?? selectedMonth.year
+    const month = amountModal.periodMonth ?? selectedMonth.month
+    const { error } = await supabase.from('recurring_expense_overrides').upsert({
+      expense_id: amountModal.sourceId,
+      period_year: year,
+      period_month: month,
+      amount: value,
+      ...(userId ? { user_id: userId } : {}),
+    }, { onConflict: 'expense_id,period_year,period_month' })
+    setAmountSaving(false)
+    if (error) {
+      alert(error.message?.includes('recurring_expense_overrides')
+        ? 'Bu özellik için veritabanı güncellemesi gerekiyor (20260811_expense_month_overrides.sql)'
+        : 'Hata: ' + error.message)
+      return
+    }
+    setAmountModal(null)
+    await reloadAll()
+  }
+
+  // Override'ı sil → gider normal tutarına döner
+  async function handleAmountReset() {
+    if (!amountModal?.overrideId) { setAmountModal(null); return }
+    setAmountSaving(true)
+    const { error } = await supabase.from('recurring_expense_overrides').delete().eq('id', amountModal.overrideId)
+    setAmountSaving(false)
+    if (error) { alert('Hata: ' + error.message); return }
+    setAmountModal(null)
+    await reloadAll()
+  }
+
+  async function handlePay() {
+    if (!payModal) return
+    if (payMethod === 'hesap' && !payAccountId) return
+    if (payMethod === 'kredi_karti' && !payCardId) return
+    // Kısmi ödeme: modalda girilen tutar esas alınır, boşsa kalan tutar
+    const payAmt = (() => {
+      const v = parseFloat(payAmount.replace(',', '.'))
+      return isNaN(v) || v <= 0 ? Math.max(0, payModal.amount - payModal.paidAmount) : v
+    })()
+    if (payAmt <= 0) return
+    setPaying(true)
+    if (!isDemo) {
+      const year = payModal.periodYear ?? now.getFullYear()
+      const month = payModal.periodMonth ?? (now.getMonth() + 1)
+      const today = localDateStr(now)
+      const paymentNotes = payMethod === 'nakit' ? 'nakit' : payMethod === 'kredi_karti' ? `kk_${payCardId}` : undefined
+
+      // Hesaptan ödemede düşülecek tutarı önceden hesapla — geri alma için
+      // ödeme kaydına account_id/account_amount olarak yazılır
+      let payAccount: Account | undefined
+      let deduct = 0
+      if (payMethod === 'hesap' && payAccountId) {
+        payAccount = accounts.find(a => a.id === payAccountId)
+        if (payAccount) {
+          deduct = payAmt
+          if (payModal.currency !== payAccount.currency) {
+            const tryAmt = toTry(payAmt, payModal.currency)
+            deduct = payAccount.currency === 'EUR' ? tryAmt / eurTry : payAccount.currency === 'USD' ? tryAmt / usdTry : tryAmt
+          }
+        }
+      }
+      const accountCols = payAccount ? { account_id: payAccount.id, account_amount: deduct } : {}
+      // account_id/loan_id kolonları henüz migrate edilmemiş DB'lerde kolonsuz tekrar dene.
+      // Kolon düşse bile krediyle bağ notes içindeki "loan_<id>" öneki sayesinde korunur.
+      const missingColumn = (e: any) => !!e && (e.code === '42703' || (e.message || '').includes('column'))
+      const insertPayment = async (rec: any) => {
+        let res = await supabase.from('recurring_payments').insert({ ...rec, ...accountCols })
+        if (missingColumn(res.error)) {
+          res = await supabase.from('recurring_payments').insert(rec)
+          if (missingColumn(res.error)) {
+            const { loan_id, ...rest } = rec
+            res = await supabase.from('recurring_payments').insert(rest)
+          }
+        }
+        return res
+      }
+
+      if (payModal.source === 'recurring') {
+        const isCC = payModal.type === 'kredi_karti'
+        const { error } = await insertPayment({
+          expense_id: isCC ? null : payModal.sourceId,
+          notes: isCC ? `cc_${payModal.sourceId}` : (paymentNotes || null),
+          period_year: year, period_month: month, amount: payAmt, is_paid: true, paid_date: today,
+          ...(userId ? { user_id: userId } : {})
+        })
+        if (error) { alert('Hata: ' + error.message); setPaying(false); return }
+        if (isCC) {
+          const stmt = await supabase.from('credit_card_statements').select('id').eq('card_id', payModal.sourceId).eq('period_year', year).eq('period_month', month).single()
+          if (stmt.data) {
+            const { error: stmtErr } = await supabase.from('credit_card_statements').update({ is_paid: true }).eq('id', stmt.data.id)
+            if (stmtErr) alert('Uyarı: Ekstre ödendi olarak işaretlenemedi: ' + stmtErr.message)
+          }
+        }
+      }
+      if (payModal.source === 'loan') {
+        // Krediyle bağ HEM loan_id kolonuna HEM de notes'a ("loan_<id>|nakit")
+        // yazılır. Yöntem bilgisi ikinci parçada durur; böylece nakit/kart ile
+        // ödenen taksit de eşleşir ve kolon olmayan kurulumlarda kaybolmaz.
+        const { error } = await insertPayment({ expense_id: null, loan_id: payModal.sourceId, notes: loanNote(payModal.sourceId, paymentNotes), period_year: year, period_month: month, amount: payAmt, is_paid: true, paid_date: today, ...(userId ? { user_id: userId } : {}) })
+        if (error) { alert('Hata: ' + error.message); setPaying(false); return }
+        const loan = loans.find(l => l.id === payModal.sourceId)
+        if (loan) {
+          const { error: loanErr } = await supabase.from('loans').update({ paid_installments: loan.paid_installments + 1, remaining_amount: Math.max(0, (loan.remaining_amount || 0) - payAmt) }).eq('id', payModal.sourceId)
+          if (loanErr) alert('Uyarı: Kredi taksit bilgisi güncellenemedi: ' + loanErr.message)
+        }
+      }
+
+      if (payMethod === 'hesap' && payAccountId) {
+        if (payAccount) {
+          const { error: balErr } = await supabase.from('accounts').update({ balance: payAccount.balance - deduct }).eq('id', payAccountId)
+          if (balErr) alert('Uyarı: Hesap bakiyesi düşülemedi: ' + balErr.message)
+          else setAccounts(prev => prev.map(a => a.id === payAccountId ? { ...a, balance: a.balance - deduct } : a))
+        }
+      } else if (payMethod === 'kredi_karti' && payCardId) {
+        // Add as credit card transaction
+        const stmtMonth = month, stmtYear = year
+        const { data: existingStmt } = await supabase.from('credit_card_statements').select('*').eq('card_id', payCardId).eq('period_year', stmtYear).eq('period_month', stmtMonth)
+        if (existingStmt && existingStmt.length > 0) {
+          await supabase.from('credit_card_transactions').insert({ card_id: payCardId, statement_id: existingStmt[0].id, transaction_date: today, description: payModal.name, category: payModal.type, amount: payAmt, currency: payModal.currency, ...(userId ? { user_id: userId } : {}) })
+          await supabase.from('credit_card_statements').update({ total_amount: (existingStmt[0].total_amount || 0) + payAmt }).eq('id', existingStmt[0].id)
+        } else {
+          const { data: newStmt } = await supabase.from('credit_card_statements').insert({ card_id: payCardId, period_year: stmtYear, period_month: stmtMonth, total_amount: payAmt, minimum_payment: 0, is_paid: false, ...(userId ? { user_id: userId } : {}) }).select().single()
+          if (newStmt) await supabase.from('credit_card_transactions').insert({ card_id: payCardId, statement_id: newStmt.id, transaction_date: today, description: payModal.name, category: payModal.type, amount: payAmt, currency: payModal.currency, ...(userId ? { user_id: userId } : {}) })
+        }
+      }
+      // nakit: no account deduction, just record the payment
+    }
+    // Optimistik güncelleme yalnızca bu ayın listesi için — geçmiş bir ayın
+    // ödemesi mevcut ayın satırını yanlışlıkla "ödendi" yapmasın
+    const isCurrentPeriod = !payModal.periodYear || (payModal.periodYear === now.getFullYear() && payModal.periodMonth === now.getMonth() + 1)
+    if (isCurrentPeriod) {
+      setPayments(prev => prev.map(p => {
+        if (p.source !== payModal.source || p.sourceId !== payModal.sourceId) return p
+        // Kısmi ödemede satır "ödendi"ye atlamamalı — yalnızca ödenen artar
+        const paidAmount = p.paidAmount + payAmt
+        const paid = p.amount > 0 ? paidAmount >= p.amount - 0.01 : true
+        return { ...p, paidAmount, paid, overdue: paid ? false : p.overdue }
+      }))
+    }
+    setPaying(false); setPayModal(null); setPayAmount(''); setPayAccountId(null); setPayMethod('hesap'); setPayCardId(null)
+    if (!isDemo) reloadAll()
+  }
+
+  // notes alanındaki yöntem bilgisini okunur etikete çevirir
+  // ('nakit' · 'kk_3' · 'loan_5|nakit' · 'cc_2' · null)
+  function methodLabel(notes?: string | null): string {
+    const n = (notes || '').split('|').pop() || ''
+    if (n === 'nakit') return '· Nakit'
+    if (n.startsWith('kk_')) return '· Kredi kartı'
+    return ''
+  }
+
+  // Tek bir ödeme hareketini sil (kısmi ödemelerde tümünü geri almadan)
+  async function handleDeleteRecord(recordId: number) {
+    if (!payModal) return
+    setDeletingRecId(recordId)
+    const { data: rec } = await supabase.from('recurring_payments').select('*').eq('id', recordId).single()
+    if (rec) {
+      // Hesaptan ödenmişse tutarı iade et
+      if (rec.account_id && rec.account_amount) {
+        const { data: acc } = await supabase.from('accounts').select('id, balance').eq('id', rec.account_id).single()
+        if (acc) await supabase.from('accounts').update({ balance: (acc.balance || 0) + rec.account_amount }).eq('id', acc.id)
+      }
+      // Kredi taksidiyse ödenen taksit sayacını geri al
+      if (payModal.source === 'loan') {
+        const loan = loans.find(l => l.id === payModal.sourceId)
+        if (loan) {
+          await supabase.from('loans').update({
+            paid_installments: Math.max(0, loan.paid_installments - 1),
+            remaining_amount: (loan.remaining_amount || 0) + (rec.amount || 0),
+          }).eq('id', loan.id)
+        }
+      }
+      const { error } = await supabase.from('recurring_payments').delete().eq('id', recordId)
+      if (error) { alert('Hata: ' + error.message); setDeletingRecId(null); return }
+    }
+    setDeletingRecId(null)
+    setPayModal(null); setPayAmount('')
+    await reloadAll()
+  }
+
+  // Beklenen bir geliri "tahsil edildi" olarak işaretle.
+  // Tekrarlayan alacaklarda (maaş, kira yardımı) yalnızca hareket yazılır —
+  // tutar aylık gelirdir, azaltılmaz. Tek seferliklerde kalan da düşülür.
+  const [tahsilEden, setTahsilEden] = useState<string | null>(null)
+  async function handleTahsilEt(inc: { id: string; amount: number; currency: string; kind: string; debtId?: number }) {
+    if (!inc.debtId || isDemo) return
+    setTahsilEden(inc.id)
+    const d = allAlacak.find(x => x.id === inc.debtId)
+    const { error } = await supabase.from('debt_transactions').insert({
+      debt_id: inc.debtId, type: 'tahsilat', amount: inc.amount,
+      currency: inc.currency, transaction_date: localDateStr(now),
+      ...(userId ? { user_id: userId } : {}),
+    })
+    if (error) { alert('Hata: ' + error.message); setTahsilEden(null); return }
+    if (inc.kind === 'alacak' && d) {
+      const kalan = Math.max(0, d.amount - inc.amount)
+      const { error: e2 } = await supabase.from('debt_records').update({
+        amount: kalan,
+        paid_amount: (d.paid_amount || 0) + inc.amount,
+        total_amount: d.total_amount || d.amount,
+        is_settled: kalan <= 0.01,
+      }).eq('id', d.id)
+      if (e2) alert('Uyarı: Alacak bakiyesi güncellenemedi: ' + e2.message)
+    }
+    setTahsilEden(null)
+    await reloadAll()
+  }
+
+  async function handleUndo() {
+    if (!undoConfirm || !undoConfirm.paidRecordId) return
+    setUndoing(true)
+
+    const { data: paymentRecord } = await supabase.from('recurring_payments').select('*').eq('id', undoConfirm.paidRecordId).single()
+
+    if (paymentRecord) {
+      // Reverse loan installment if it's a loan payment
+      if (undoConfirm.source === 'loan') {
+        const loan = loans.find(l => l.id === undoConfirm.sourceId)
+        if (loan) {
+          const { error } = await supabase.from('loans').update({
+            paid_installments: Math.max(0, loan.paid_installments - 1),
+            remaining_amount: (loan.remaining_amount || 0) + undoConfirm.amount,
+          }).eq('id', undoConfirm.sourceId)
+          if (error) alert('Uyarı: Kredi taksit bilgisi geri alınamadı: ' + error.message)
+        }
+      }
+
+      // Ödeme bir hesaptan yapıldıysa düşülen tutarı hesaba iade et
+      if (paymentRecord.account_id && paymentRecord.account_amount) {
+        const { data: acc } = await supabase.from('accounts').select('id, balance').eq('id', paymentRecord.account_id).single()
+        if (acc) {
+          const { error } = await supabase.from('accounts').update({ balance: (acc.balance || 0) + paymentRecord.account_amount }).eq('id', acc.id)
+          if (error) alert('Uyarı: Hesap bakiyesi iade edilemedi: ' + error.message)
+        }
+      }
+
+      // Kredi kartı ödemesi geri alınıyorsa ekstredeki is_paid işaretini de kaldır
+      if (undoConfirm.source === 'recurring' && undoConfirm.type === 'kredi_karti') {
+        const year = undoConfirm.periodYear ?? now.getFullYear()
+        const month = undoConfirm.periodMonth ?? (now.getMonth() + 1)
+        await supabase.from('credit_card_statements').update({ is_paid: false })
+          .eq('card_id', undoConfirm.sourceId).eq('period_year', year).eq('period_month', month)
+      }
+
+      // Delete the recurring_payments record
+      await supabase.from('recurring_payments').delete().eq('id', undoConfirm.paidRecordId)
+    }
+
+    setUndoing(false)
+    setUndoConfirm(null)
+    await reloadAll()
+  }
+
+  const hour = now.getHours()
+  const greeting = hour < 12 ? 'Gunaydin' : hour < 18 ? 'Iyi Gunler' : 'Iyi Aksamlar'
+  const selMonthShort = MONTH_NAMES[selectedMonth.month - 1].substring(0, 3)
+
+  if (loading) return (
+    <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-extrabold text-white" style={{ background: 'linear-gradient(135deg, #2b2d6e, #4a4db0)' }}>F</div>
+        <div className="text-sm font-medium">Yükleniyor...</div>
+      </div>
+    </div>
+  )
+
+  const renderPaymentItem = (p: PaymentItem) => {
+    const isUrgent = isCurrent && !p.paid && !p.overdue && p.days <= 3
+    let statusColor = 'var(--muted)'
+    if (p.paid) { statusColor = '#30a46c' }
+    else if (p.overdue) { statusColor = '#e5a000' }
+    else if (isUrgent) { statusColor = '#e5484d' }
+
+    const isLoan = p.source === 'loan'
+    const isCC = p.type === 'kredi_karti'
+    // Kısmi ödeme: bir şeyler ödenmiş ama tutar kapanmamış
+    const isPartial = !p.paid && p.paidAmount > 0
+    // Tüm satırlar aynı biçimde: çerçeve/zemin farkı listeyi okunmaz yapıyordu.
+    // Vurgu artık yalnızca ikon ve tutar renginden geliyor.
+    const isHighlight = isLoan
+
+    return (
+      <div key={p.id} className="tx-item" style={{ opacity: p.paid ? 0.5 : 1 }}>
+        <div className="tx-icon">
+          {p.paid ? <IconCheck color="#30a46c" size={20} strokeWidth={2.5} /> : getCatIcon(p.type, { color: isLoan ? '#e5484d' : 'var(--primary)', size: 20 })}
+        </div>
+        <div className="tx-info">
+          <div className="tx-name" style={{ textDecoration: p.paid ? 'line-through' : 'none', fontWeight: isHighlight ? 700 : undefined }}>{p.name}</div>
+          <div className="tx-detail" style={{ color: isPartial ? '#e5a000' : statusColor }}>
+            {p.paid ? 'Ödendi' : (() => {
+              const dateStr = `${p.day} ${selMonthShort}`
+              // Kısmi ödeme: ne kadarı ödendi, ne kadarı kaldı
+              if (isPartial) {
+                const kalan = fmt(Math.max(0, p.amount - p.paidAmount), p.currency)
+                return `${fmt(p.paidAmount, p.currency)} ödendi · kalan ${kalan}`
+              }
+              if (p.overdue) return `Gecikti · ${dateStr}`
+              // "3 gün sonra / Bugün" yalnızca içinde olunan ay için anlamlı.
+              // Başka bir aya bakarken days = 0 olduğundan her satır "Bugün"
+              // görünüyordu — orada sadece tarihi göster.
+              if (!isCurrent) return dateStr
+              return `${dateStr} · ${daysUntilLabel(p.days)}`
+            })()}
+          </div>
+        </div>
+        <div className="tx-amount">
+          <div className="tx-value" style={{ color: p.paid ? '#30a46c' : isLoan ? '#e5484d' : 'var(--text)', textDecoration: p.paid ? 'line-through' : 'none', fontWeight: isHighlight ? 700 : undefined }}>
+            {fmt(p.amount, p.currency)}
+            {/* Bu ay normal tutardan farklıysa göster */}
+            {p.overrideId && p.baseAmount != null && p.baseAmount !== p.amount && (
+              <span className="text-[10px] font-normal ml-1" style={{ color: 'var(--muted)' }}>
+                (normal {fmt(p.baseAmount, p.currency)})
+              </span>
+            )}
+          </div>
+          {/* Düzenli giderlerde bu ayın tutarını değiştir */}
+          {p.source === 'recurring' && !isCC && (
+            <button onClick={() => openAmountModal(p)}
+              className="tx-badge" style={{ background: 'var(--glass-fill-soft)', color: 'var(--muted)', border: 'none', cursor: 'pointer', marginRight: 4 }}
+              title="Bu ayın tutarını düzenle">
+              Tutar
+            </button>
+          )}
+          {isCurrent && !p.paid && (
+            <button onClick={() => { setPayModal(p); setPayAmount(String(Math.max(0, p.amount - p.paidAmount))); setPayAccountId(defaultAccountId()); setPayMethod('hesap'); setPayCardId(creditCards[0]?.id || null) }}
+              className="tx-badge" style={{ background: p.overdue ? 'rgba(229,160,0,0.08)' : 'rgba(43,45,110,0.06)', color: p.overdue ? '#e5a000' : '#2b2d6e', border: 'none', cursor: 'pointer' }}>
+              Öde
+            </button>
+          )}
+          {p.paid && p.paidRecordId && (
+            <button onClick={() => setUndoConfirm(p)}
+              className="text-[10px] font-medium mt-0.5"
+              style={{ color: 'var(--muted)', background: 'none', border: 'none', cursor: 'pointer', padding: 0, opacity: 0.7 }}>
+              ↩ Geri Al
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="app-layout">
+      {/* Background blobs */}
+      <div className="bg-blobs"><div className="bg-blob-3" /><div className="bg-blob-4" /></div>
+      <BottomNav />
+      <div className="app-main pb-32 page-enter">
+        {/* ===== ÜST BAŞLIK ===== */}
+        <div className="flex justify-between items-center px-5 pt-6 pb-2">
+          <div>
+            <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+              {now.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })}
+            </div>
+            <h1 className="text-[22px] font-bold m-0" style={{ color: 'var(--text)' }}>
+              {view === 'para' ? 'Para' : view === 'plan' ? 'Plan' : `Merhaba ${authUser?.name ? authUser.name.split(' ')[0] : 'Atakan'}`}
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <button aria-label="Kurları güncelle" onClick={async () => { if (isDemo) return; setLoading(true); await fetch('/api/update-rates', { headers: await authHeaders() }); await reloadAll(); setLoading(false) }}
+              className="w-11 h-11 rounded-full flex items-center justify-center" style={{ background: '#fff', border: '1px solid var(--border)' }}>
+              <IconRefresh color="var(--text)" size={18} strokeWidth={1.9} />
+            </button>
+            <NotificationBell payments={currentPayments} />
+          </div>
+        </div>
+
+        {/* ================= BUGÜN ================= */}
+        {view === 'bugun' && (() => {
+          const likit = cashTry + investTry
+          const sabit = monthlyObligation(currentMonth.year, currentMonth.month)
+          const giren = ayGelir, cikan = totalObligation
+          const girenPct = giren + cikan > 0 ? Math.round(giren / (giren + cikan) * 100) : 50
+          const short = (n: number) => {
+            const a = Math.abs(n), sg = n < 0 ? '−' : ''
+            if (a >= 1e6) return `${sg}₺${(a / 1e6).toFixed(2).replace('.', ',')}M`
+            if (a >= 1e3) return `${sg}₺${Math.round(a / 1e3)}k`
+            return `${sg}₺${Math.round(a)}`
+          }
+          const yilEki = (y: number) => ['a', 'e', 'ye', 'e', 'e', 'e', 'ya', 'ye', 'e', 'a'][y % 10]
+
+          // Tek liste: ödenecekler + gelecekler, tarih sırasıyla
+          type Todo = { key: string; sign: '+' | '−'; name: string; sub: string; amount: number; currency: string; day: number; late: boolean; onAct?: () => void; actLabel?: string; onEdit?: () => void; onErtele?: () => void }
+          const todos: Todo[] = []
+          const openPay = (p: PaymentItem) => { setPayModal(p); setPayAmount(String(Math.max(0, p.amount - p.paidAmount))); setPayAccountId(defaultAccountId()); setPayMethod('hesap'); setPayCardId(creditCards[0]?.id || null) }
+          const geldi = (key: string, run: () => void) => {
+            setDoneKeys(s => new Set(s).add(key))
+            setTimeout(run, 900)   // tik ve kayma animasyonu oynasın, sonra kaydet
+          }
+          const kisalt = (n: string) => n.replace(/^İnfosec — /, '').replace(/ kalan$/, '')
+          if (isCurrent) pastUnpaid.forEach(p => todos.push({
+            key: `past_${p.id}_${p.periodYear}_${p.periodMonth}`, sign: '−', name: kisalt(p.name), sub: `Ödenmedi · ${p.monthLabel}`,
+            amount: Math.max(0, p.amount - p.paidAmount), currency: p.currency, day: -100, late: true, onAct: () => openPay(p), actLabel: 'Öde',
+          }))
+          unpaidPayments.forEach(p => {
+            const kalan = Math.max(0, p.amount - p.paidAmount)
+            todos.push({
+              key: `pay_${p.id}`, sign: '−', name: kisalt(p.name),
+              sub: `${p.day} ${MONTH_NAMES[selectedMonth.month - 1].slice(0, 3)}${p.paidAmount > 0 ? ` · ${short(p.paidAmount)} ödendi` : ''}${isCurrent && !p.overdue ? ` · ${daysUntilLabel(p.days)}` : ''}`,
+              amount: kalan, currency: p.currency, day: p.day, late: isCurrent && p.overdue,
+              onAct: isCurrent ? () => openPay(p) : undefined, actLabel: 'Öde',
+              onEdit: p.source === 'recurring' && p.type !== 'kredi_karti' ? () => openAmountModal(p) : undefined,
+            })
+          })
+          const ayBeklenenIds = new Set(ayBeklenen.map(i => i.debtId).filter(Boolean))
+          ayBeklenen.forEach(i => todos.push({
+            key: `inc_${i.id}`, sign: '+', name: i.name, sub: `${i.day ?? ''} ${MONTH_NAMES[selectedMonth.month - 1].slice(0, 3)} · ${i.kind === 'duzenli' ? 'her ay' : i.kind === 'mevduat' ? 'mevduat faizi' : 'gelecek'}`,
+            amount: i.amount, currency: i.currency, day: i.day ?? 28,
+            late: isCurrent && (i.day ?? 99) < now.getDate() && i.kind !== 'mevduat',
+            onAct: i.debtId ? () => geldi(`inc_${i.id}`, () => handleTahsilEt(i)) : undefined, actLabel: 'Geldi',
+          }))
+          if (isCurrent) alacakAlerts.filter(a => !ayBeklenenIds.has(a.id)).forEach(a => todos.push({
+            key: `al_${a.id}`, sign: '+', name: a.person_name + (a.description ? ` · ${a.description}` : ''),
+            sub: a.gecikti ? `${a.gunFarki} gün gecikti` : daysUntilLabel(a.gunFarki),
+            amount: a.amount, currency: a.currency, day: a.gecikti ? -50 : now.getDate() + a.gunFarki, late: a.gecikti,
+            onAct: () => geldi(`al_${a.id}`, () => handleTahsilEt({ id: `al_${a.id}`, amount: a.amount, currency: a.currency, kind: 'alacak', debtId: a.id })),
+            actLabel: 'Geldi', onErtele: () => setErteleModal(a),
+          }))
+          todos.sort((x, y) => x.day - y.day)
+          const today = now.getDate()
+          const groups: { title: string; color: string; items: Todo[] }[] = isCurrent
+            ? [
+                { title: 'Gecikmiş', color: '#b42318', items: todos.filter(t => t.late) },
+                { title: 'Bu hafta', color: 'var(--muted)', items: todos.filter(t => !t.late && t.day - today <= 7) },
+                { title: 'Ay sonuna kadar', color: 'var(--muted)', items: todos.filter(t => !t.late && t.day - today > 7) },
+              ]
+            : [{ title: monthLabel(selectedMonth), color: 'var(--muted)', items: todos }]
+
+          return (
+            <>
+              <div className="mx-4 mt-3 v2-hero">
+                <div className="text-[13px]" style={{ color: '#c9d6e6' }}>Hiç yeni iş gelmezse paran yeter</div>
+                <div className="num text-[44px] font-bold leading-none mt-2">
+                  {simZero.months === null ? 'Tükenmiyor' : <><AnimatedNumber value={simZero.months} format={n => String(Math.round(n))} duration={900} /> ay</>}
+                </div>
+                <div className="text-sm mt-2" style={{ color: '#dbe4ef' }}>
+                  {simZero.endMonth ? `${monthLabel(simZero.endMonth)}'${yilEki(simZero.endMonth.year)} kadar · ` : ''}
+                  <a href="/plan" style={{ color: '#9fd8cf' }}>iş gelirse ne olur?</a>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 mt-5">
+                  <div className="v2-hero-tile">
+                    <div className="text-xs" style={{ color: '#c9d6e6' }}>Elindeki para</div>
+                    <div className="num text-lg font-semibold mt-0.5"><AnimatedNumber value={likit} format={short} /></div>
+                  </div>
+                  <div className="v2-hero-tile">
+                    <div className="text-xs" style={{ color: '#c9d6e6' }}>Aylık sabit gider</div>
+                    <div className="num text-lg font-semibold mt-0.5">{short(sabit)}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mx-4 mt-3.5 v2-card p-4" style={{ opacity: monthLoading ? 0.5 : 1, transition: 'opacity .2s' }}>
+                <div className="flex justify-between items-center">
+                  <div className="flex items-center gap-1">
+                    <button aria-label="Önceki ay" className="v2-chev" onClick={() => setSelectedMonth(monthOffset(selectedMonth, -1))}>‹</button>
+                    <h2 className="text-[15px] font-semibold m-0 min-w-[96px] text-center">{MONTH_NAMES[selectedMonth.month - 1]}{selectedMonth.year !== currentMonth.year ? ` ${selectedMonth.year}` : ''}</h2>
+                    <button aria-label="Sonraki ay" className="v2-chev" onClick={() => setSelectedMonth(monthOffset(selectedMonth, 1))}>›</button>
+                  </div>
+                  <div className="num text-[15px] font-semibold" style={{ color: ayNet >= 0 ? '#0f5f58' : '#b42318' }}>{ayNet >= 0 ? '+' : ''}{short(ayNet)}</div>
+                </div>
+                <div className="flex h-2.5 rounded-full overflow-hidden mt-3" style={{ background: '#efefea' }}>
+                  <div className="v2-bar" style={{ width: `${girenPct}%`, background: '#0f766e' }} />
+                  <div className="v2-bar" style={{ width: `${100 - girenPct}%`, background: '#e3a08c' }} />
+                </div>
+                <div className="flex justify-between mt-2 text-[13px]" style={{ color: 'var(--muted)' }}>
+                  <span>Giren <b className="num" style={{ color: '#0f5f58' }}>{short(giren)}</b></span>
+                  <span>Çıkan <b className="num" style={{ color: '#9a3412' }}>{short(cikan)}</b></span>
+                </div>
+              </div>
+
+              <div className="flex justify-between items-baseline px-5 pt-6 pb-2">
+                <h2 className="text-[17px] font-bold m-0">Yapılacaklar</h2>
+                <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{todos.length} kalem</span>
+              </div>
+              {todos.length === 0 && (
+                <div className="mx-4 v2-card p-6 text-center">
+                  <IconCheck color="#0f766e" size={28} strokeWidth={2.4} />
+                  <div className="text-sm font-semibold mt-2" style={{ color: '#0f5f58' }}>Bekleyen bir şey yok</div>
+                </div>
+              )}
+              <div className="flex flex-col gap-2 px-4" style={{ opacity: monthLoading ? 0.5 : 1 }}>
+                {groups.filter(g => g.items.length).map(g => (
+                  <div key={g.title} className="flex flex-col gap-2">
+                    <div className="text-xs font-semibold uppercase px-1 pt-2" style={{ color: g.color }}>{g.title}</div>
+                    {g.items.map((t, idx) => {
+                      const done = doneKeys.has(t.key)
+                      const gelir = t.sign === '+'
+                      return (
+                        <div key={t.key} className={`v2-row${done ? ' v2-row-done' : ''}`} style={{ animationDelay: `${Math.min(idx, 6) * 50}ms`, borderColor: t.late && !done ? '#f1d6d0' : undefined }}>
+                          <div className="v2-sign" style={{
+                            background: done ? '#0f766e' : t.late ? '#fdecea' : gelir ? '#e6f3f1' : '#fdf0e7',
+                            color: done ? '#fff' : t.late ? '#b42318' : gelir ? '#0f5f58' : '#9a3412' }}>
+                            {done ? <span className="v2-tick"><IconCheck color="#fff" size={20} strokeWidth={2.6} /></span> : t.sign}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="text-[15px] font-semibold truncate">{t.name}</div>
+                            <div className="text-[13px] truncate" style={{ color: t.late ? '#b42318' : 'var(--muted)' }}>{t.sub}</div>
+                          </div>
+                          <div className="text-right flex-shrink-0">
+                            <div className="num text-[15px] font-semibold" style={{ color: gelir ? '#0f5f58' : 'var(--text)' }}>{gelir ? '+' : ''}{short(t.amount * (t.currency === 'EUR' ? eurTry : t.currency === 'USD' ? usdTry : 1))}</div>
+                            <div className="flex gap-1 justify-end mt-1">
+                              {t.onErtele && !done && <button className="v2-btn-text" onClick={t.onErtele}>Ertele</button>}
+                              {t.onEdit && !done && <button className="v2-btn-text" onClick={t.onEdit}>Tutar</button>}
+                              {t.onAct && (
+                                <button disabled={done || tahsilEden !== null} onClick={t.onAct}
+                                  className={gelir ? 'v2-btn-ghost' : 'v2-btn-dark'}>
+                                  {done ? (gelir ? 'Geldi ✓' : 'Ödendi ✓') : t.actLabel}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+
+              {paidPayments.length > 0 && (
+                <div className="mt-4">
+                  <button onClick={() => setShowPaid(v => !v)} className="flex justify-between items-center mx-5 w-[calc(100%-2.5rem)] py-2"
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', minHeight: 44 }}>
+                    <span className="text-[13px] font-semibold" style={{ color: '#0f5f58' }}>Bu ay ödenenler · {paidPayments.length}</span>
+                    <span className="text-[13px]" style={{ color: 'var(--muted)' }}>{showPaid ? 'Gizle ↑' : 'Göster ↓'}</span>
+                  </button>
+                  {showPaid && <div className="tx-list mx-4 mb-4 reveal">{paidPayments.map(renderPaymentItem)}</div>}
+                </div>
+              )}
+            </>
+          )
+        })()}
+
+        {/* ================= PARA ================= */}
+        {view === 'para' && (() => {
+          const short = (n: number) => { const a = Math.abs(n); return a >= 1e6 ? `₺${(a / 1e6).toFixed(2).replace('.', ',')}M` : `₺${Math.round(a / 1e3)}k` }
+          const nakitList = accounts.filter(a => a.balance > 0).map(a => ({ ...a, tl: toTry(a.balance, a.currency) })).sort((x, y) => y.tl - x.tl)
+          const nakit = nakitList.reduce((s2, a) => s2 + a.tl, 0)
+          const yatirim = investList.reduce((s2, i) => s2 + i.value, 0) || investTry
+          const alacakList = allAlacak.filter(d => !d.is_recurring).map(d => ({ ...d, tl: toTry(d.amount, d.currency) })).sort((x, y) => y.tl - x.tl)
+          const alacak = alacakList.reduce((s2, d) => s2 + d.tl, 0)
+          const varlik = nakit + yatirim + alacak
+          const borc = totalDebtTry + odenecekTry
+          const pct = (v: number) => varlik > 0 ? `${(v / varlik * 100).toFixed(1)}%` : '0%'
+          const Section = ({ title, total, color, href, children }: { title: string; total: string; color?: string; href?: string; children: React.ReactNode }) => (
+            <>
+              <div className="flex justify-between items-baseline px-5 pt-5 pb-2">
+                <h2 className="text-base font-bold m-0">{title}</h2>
+                <div className="flex items-baseline gap-3">
+                  <span className="num text-[15px] font-semibold" style={{ color }}>{total}</span>
+                  {href && <a href={href} className="text-[13px] font-semibold" style={{ color: '#0f5f58', textDecoration: 'none' }}>Tümü ›</a>}
+                </div>
+              </div>
+              <div className="mx-4 v2-card v2-list">{children}</div>
+            </>
+          )
+          const Line = ({ name, sub, value, subColor }: { name: string; sub?: string; value: string; subColor?: string }) => (
+            <div className="v2-line">
+              <div className="min-w-0">
+                <div className="text-[15px] font-semibold truncate">{name}</div>
+                {sub && <div className="text-[13px] truncate" style={{ color: subColor || 'var(--muted)' }}>{sub}</div>}
+              </div>
+              <div className="num text-[15px] font-semibold flex-shrink-0">{value}</div>
+            </div>
+          )
+          const kalanAlacak = alacakList.slice(3)
+          return (
+            <>
+              <div className="mx-4 mt-3 v2-card p-5">
+                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Net varlık</div>
+                <div className="num text-[36px] font-bold mt-0.5"><AnimatedNumber value={varlik - borc} format={n => short(n)} /></div>
+                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{short(varlik)} varlık − {short(borc)} borç</div>
+                <div className="flex h-3 rounded-full overflow-hidden mt-3.5 gap-0.5">
+                  <div className="v2-bar" style={{ width: pct(nakit), background: '#1e3a5f' }} />
+                  <div className="v2-bar" style={{ width: pct(yatirim), background: '#0f766e' }} />
+                  <div className="v2-bar" style={{ width: pct(alacak), background: '#7aa7a1' }} />
+                </div>
+                <div className="flex gap-3.5 mt-2.5 text-xs flex-wrap" style={{ color: 'var(--muted)' }}>
+                  <span><b style={{ color: '#1e3a5f' }}>■</b> Nakit</span><span><b style={{ color: '#0f766e' }}>■</b> Yatırım</span><span><b style={{ color: '#7aa7a1' }}>■</b> Alacak</span>
+                </div>
+              </div>
+
+              <Section title="Nakit" total={short(nakit)} href="/accounts">
+                {nakitList.map(a => (
+                  <Line key={a.id} name={a.name} value={short(a.tl)}
+                    sub={a.type === 'vadeli' ? `${a.bank} · %${String(a.interest_rate ?? '').replace('.', ',')}${a.maturity_date ? ` · ${new Date(a.maturity_date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} vade` : ''}` : `${a.bank}${a.currency !== 'TRY' ? ` · ${fmt(a.balance, a.currency)}` : ''}`} />
+                ))}
+              </Section>
+
+              <Section title="Yatırım" total={short(yatirim)} href="/investments">
+                {investList.map(i => {
+                  const kz = i.cost > 0 ? (i.value - i.cost) / i.cost * 100 : 0
+                  return <Line key={i.id} name={i.name} value={short(i.value)} sub={i.type === 'fon' ? 'Fon' : `${kz >= 0 ? '+' : '−'}%${Math.abs(kz).toFixed(1).replace('.', ',')}`} subColor={i.type !== 'fon' && kz < 0 ? '#b42318' : undefined} />
+                })}
+              </Section>
+
+              <Section title="Alacak" total={short(alacak)} color="#0f5f58" href="/debts">
+                {alacakList.slice(0, 3).map(d => (
+                  <Line key={d.id} name={d.person_name} value={short(d.tl)}
+                    sub={`${d.description ? d.description + ' · ' : ''}${d.due_date ? new Date(d.due_date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : 'tarih belirsiz'}`} />
+                ))}
+                {kalanAlacak.length > 0 && (
+                  <Line name={`Diğer ${kalanAlacak.length} kişi`} value={short(kalanAlacak.reduce((s2, d) => s2 + d.tl, 0))}
+                    sub={`${kalanAlacak.filter(d => d.due_date && new Date(d.due_date) < now).length} tanesi gecikmede`}
+                    subColor={kalanAlacak.some(d => d.due_date && new Date(d.due_date) < now) ? '#b42318' : undefined} />
+                )}
+              </Section>
+
+              <Section title="Borç" total={`−${short(borc)}`} color="#9a3412" href="/loans">
+                <Line name="Krediler" value={short(totalDebtTry)} sub={loans.map(l => l.name.replace(/ (Konut|Taşıt) Kredisi$/, '')).join(', ')} />
+                {odenecekTry > 0 && <Line name="Firmalara" value={short(odenecekTry)} sub={odenecekler.map(o => o.name.replace(/^İnfosec — /, '').replace(/ kalan$/, '')).join(', ')} />}
+              </Section>
+
+              <div className="grid grid-cols-2 gap-2 mx-4 mt-5">
+                <a href="/recurring" className="v2-link-card">Düzenli giderler ›</a>
+                <a href="/projects" className="v2-link-card">Projeler ›</a>
+              </div>
+            </>
+          )
+        })()}
+
+        {/* ================= PLAN ================= */}
+        {view === 'plan' && (() => {
+          const short = (n: number) => { const a = Math.abs(n); return a >= 1e6 ? `₺${(a / 1e6).toFixed(2).replace('.', ',')}M` : `₺${Math.round(a / 1e3)}k` }
+          const yilEki = (y: number) => ['a', 'e', 'ye', 'e', 'e', 'e', 'ya', 'ye', 'e', 'a'][y % 10]
+          const N = 24
+          const series = Array.from({ length: N }, (_, i) => simPlan.series[i] ?? -1)
+          const maxV = Math.max(1, ...series)
+          const opts = [[0, 'Hiç'], [50000, '₺50k'], [100000, '₺100k'], [150000, '₺150k']] as const
+          const idxOf = (d: string) => { const dt = new Date(d); return (dt.getFullYear() - currentMonth.year) * 12 + (dt.getMonth() + 1 - currentMonth.month) }
+          return (
+            <>
+              <div className="mx-4 mt-3 v2-card p-[18px]">
+                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Ayda ortalama ne kadar iş kârı?</div>
+                <div className="grid grid-cols-4 gap-1.5 mt-2.5">
+                  {opts.map(([v, l]) => (
+                    <button key={v} onClick={() => setPlanGelir(v)} aria-pressed={planGelir === v}
+                      className={`v2-chip${planGelir === v ? ' v2-chip-on' : ''}`}>{l}</button>
+                  ))}
+                </div>
+                <div className="mt-[18px] text-[13px]" style={{ color: 'var(--muted)' }}>Paran yeter</div>
+                <div className="num text-[34px] font-bold" style={{ color: simPlan.months !== null && simPlan.months <= 12 ? '#b42318' : 'var(--text)' }}>
+                  {simPlan.months === null ? 'Tükenmiyor' : durationLabel(simPlan.months)}
+                </div>
+                <div className="text-sm" style={{ color: 'var(--muted)' }}>
+                  {simPlan.endMonth ? `${monthLabel(simPlan.endMonth)}'${yilEki(simPlan.endMonth.year)} kadar` : `2 yıl sonra hâlâ ${short(series[N - 1])}`}
+                </div>
+                <div role="img" aria-label="Önümüzdeki 24 ayın nakit bakiyesi" className="flex items-end gap-[3px] h-[140px] mt-[18px] pb-1" style={{ borderBottom: '1px solid var(--border)' }}>
+                  {series.map((v, i) => (
+                    <div key={i} className="v2-col" style={{ height: v > 0 ? Math.max(4, Math.round(v / maxV * 130)) : 4, background: v > 1000000 ? '#0f766e' : v > 0 ? '#e0a458' : '#d1453b' }} />
+                  ))}
+                </div>
+                <div className="flex justify-between text-[11px] mt-1.5" style={{ color: 'var(--muted)' }}>
+                  <span>{MONTH_NAMES[currentMonth.month - 1].slice(0, 3)} {String(currentMonth.year).slice(2)}</span>
+                  <span>{(() => { const m = monthOffset(currentMonth, 12); return `${MONTH_NAMES[m.month - 1].slice(0, 3)} ${String(m.year).slice(2)}` })()}</span>
+                  <span>{(() => { const m = monthOffset(currentMonth, N - 1); return `${MONTH_NAMES[m.month - 1].slice(0, 3)} ${String(m.year).slice(2)}` })()}</span>
+                </div>
+              </div>
+
+              {checkpoints.length > 0 && (
+                <>
+                  <div className="px-5 pt-6 pb-2">
+                    <h2 className="text-base font-bold m-0">Kontrol noktaları</h2>
+                    <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Bu tarihte en az bu kadar olmalı</div>
+                  </div>
+                  <div className="mx-4 v2-card v2-list">
+                    {checkpoints.map(c => {
+                      const i = idxOf(c.check_date)
+                      const tahmin = i >= 0 && i < (simPlan.series?.length ?? 0) ? simPlan.series[i] : null
+                      const gercek = c.actual_amount
+                      const ok = (gercek ?? tahmin ?? 0) >= c.target_amount
+                      return (
+                        <div key={c.id} className="v2-line">
+                          <div className="min-w-0">
+                            <div className="text-[15px] font-semibold">{new Date(c.check_date).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}</div>
+                            <div className="text-[13px]" style={{ color: ok ? 'var(--muted)' : '#b42318' }}>
+                              {gercek != null ? `Gerçek ${short(gercek)}` : tahmin != null ? (tahmin > 0 ? `Tahmin ${short(tahmin)}` : 'Bu senaryoda para bitmiş') : (c.note || '')}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[11px]" style={{ color: 'var(--muted)' }}>hedef</div>
+                            <div className="num text-[15px] font-semibold">{short(c.target_amount)}</div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center gap-2 mx-5 mt-7 mb-1">
+                <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>Ayrıntılar</span>
+                <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+              </div>
+        {/* ===== YÜKÜMLÜLÜK ===== */}
+        <div className="mx-4 mt-3 glass p-4">
+          <div className="text-[11px] font-bold uppercase tracking-wide mb-3" style={{ color: '#e5484d' }}>Yükümlülük</div>
+          <div className="flex flex-col gap-3">
+            {[
+              { label: 'Kalan kredi borcu', value: totalDebtTry, color: '#e5484d' },
+              { label: 'Aylık düzenli gider (taksit dahil)', value: monthlyObligation(currentMonth.year, currentMonth.month), color: '#d97706' },
+              ...(oneTimeForMonth(currentMonth.year, currentMonth.month) > 0
+                ? [{ label: 'Bu ay tek seferlik', value: oneTimeForMonth(currentMonth.year, currentMonth.month), color: '#94a3b8' }]
+                : []),
+            ].map(r => (
+              <div key={r.label}>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-1.5 h-1.5 rounded-full" style={{ background: r.color }} />
+                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>{r.label}</span>
+                  </div>
+                  <span className="mono text-[11px] font-bold" style={{ color: r.color }}>{fmt(r.value)}</span>
+                </div>
+              </div>
+            ))}
+            <div className="pt-2 mt-1" style={{ borderTop: '1px solid var(--border)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--text)' }}>Ne kadar dayanır</span>
+                <span className="mono text-[11px] font-extrabold" style={{ color: sim.months !== null && sim.months <= 12 ? '#e5484d' : 'var(--primary)' }}>
+                  {sim.months === null ? 'tükenmiyor' : `${durationLabel(sim.months)} · ${monthLabel(sim.endMonth!)}`}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ===== 12 AYLIK PROJEKSİYON (açılır) ===== */}
+        <div className="mx-4 mt-4 glass overflow-hidden">
+          <button onClick={() => setProjOpen(o => !o)}
+            className="w-full flex items-center justify-between p-4 text-left"
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}>
+            <div>
+              <div className="text-xs font-bold" style={{ color: 'var(--text)' }}>12 Aylık Projeksiyon</div>
+              <div className="text-[11px] font-semibold mt-0.5" style={{ color: depletionMonth ? '#e5484d' : '#30a46c' }}>
+                {depletionMonth ? `${monthLabel(depletionMonth)}: nakit biter` : '12 ay boyunca nakit yeterli'}
+                <span className="font-normal" style={{ color: 'var(--muted)' }}>
+                  {' · '}{projection.length ? projAmt(projection[projection.length - 1].cumulative) : ''} kalır
+                </span>
+              </div>
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2.5"
+              strokeLinecap="round" strokeLinejoin="round"
+              style={{ transform: projOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }}>
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+
+          {projOpen && (
+            <div className="px-4 pb-4 reveal">
+              <div className="text-[10px] mb-3" style={{ color: 'var(--muted)' }}>
+                Nakitten başlar (hisse ve fonlar hariç). Mevduat her ay faiz işler; bakiye
+                azaldıkça faiz de azalır. Gider: taksit + düzenli gider + o aya düşen tek
+                seferlikler — bu ay zaten ödenenler düşülür. Gelir: düzenli gelirler + vade
+                tarihi o aya düşen alacaklar; beklenen yeni iş geliri dahil değildir.
+                <br />Yeni iş alırsan ne olacağını görmek için aşağıdaki simülasyona bak.
+              </div>
+
+              {/* Dar ekranda Gelir/Gider sütunları gizlenir, ayın altında kısa
+                  satır olarak görünür — Net ve Kalan'a nefes alacak yer kalır */}
+              <div className="flex items-center gap-2 pb-1.5 mb-1 text-[10px] font-semibold uppercase tracking-wide"
+                style={{ color: 'var(--muted)', borderBottom: '1px solid var(--border)' }}>
+                <div className="shrink-0 w-16 sm:w-12">Ay</div>
+                <div className="flex-1 text-right hidden sm:block">Gelir</div>
+                <div className="flex-1 text-right hidden sm:block">Faiz</div>
+                <div className="flex-1 text-right hidden sm:block">Gider</div>
+                <div className="flex-1 text-right">Net</div>
+                <div className="flex-1 text-right">Kalan</div>
+              </div>
+
+              <div className="flex flex-col">
+                {projection.map((r, i) => {
+                  const negative = r.cumulative < 0
+                  const tight = !negative && r.cumulative < 80000 // kendi belirlediğin min tampon
+                  return (
+                    <div key={`${r.m.year}-${r.m.month}`} className="flex items-center gap-2 py-1.5"
+                      style={{ borderBottom: i < projection.length - 1 ? '1px solid var(--border)' : 'none' }}>
+                      <div className="shrink-0 w-16 sm:w-12">
+                        <div className="text-[11px] font-medium">
+                          {MONTH_NAMES[r.m.month - 1].substring(0, 3)} {String(r.m.year).slice(2)}
+                        </div>
+                        <div className="mono text-[9px] leading-tight sm:hidden" style={{ color: 'var(--muted)' }}>
+                          <span style={{ color: '#30a46c' }}>{projShort(r.income + r.faiz)}</span>
+                          {' / '}{projShort(r.out)}
+                        </div>
+                      </div>
+                      <div className="flex-1 text-right mono text-[11px] hidden sm:block" style={{ color: '#30a46c' }}>
+                        {projAmt(r.income)}
+                      </div>
+                      <div className="flex-1 text-right mono text-[11px] hidden sm:block" style={{ color: '#30a46c' }}>
+                        +{projAmt(r.faiz)}
+                      </div>
+                      <div className="flex-1 text-right mono text-[11px] hidden sm:block" style={{ color: 'var(--muted)' }}>
+                        {projAmt(r.out)}
+                      </div>
+                      <div className="flex-1 text-right mono text-[11px] font-semibold"
+                        style={{ color: r.net >= 0 ? '#30a46c' : '#e5484d' }}>
+                        {r.net >= 0 ? '+' : ''}{projAmt(r.net)}
+                      </div>
+                      <div className="flex-1 text-right mono text-[11px] font-bold"
+                        style={{ color: negative ? '#e5484d' : tight ? '#e5a000' : 'var(--text)' }}>
+                        {projAmt(r.cumulative)}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ===== MEVDUAT SİMÜLASYONU (açılır) ===== */}
+        <div className="mx-4 mt-3 glass overflow-hidden">
+          <button onClick={() => setSimOpen(o => !o)}
+            className="w-full flex items-center justify-between p-4 text-left"
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}>
+            <div>
+              <div className="text-xs font-bold" style={{ color: 'var(--text)' }}>Mevduat Simülasyonu</div>
+              <div className="text-[11px] font-semibold mt-0.5" style={{ color: sim.months === null ? '#30a46c' : '#e5a000' }}>
+                {sim.months === null
+                  ? 'Para tükenmiyor'
+                  : `${durationLabel(sim.months)} dayanır · ${monthLabel(sim.endMonth!)}`}
+                <span className="font-normal" style={{ color: 'var(--muted)' }}>
+                  {num(simExtra) > 0 ? ` · ayda ${projAmt(num(simExtra))} iş geliriyle` : ' · yeni iş almazsan'}
+                </span>
+              </div>
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2.5"
+              strokeLinecap="round" strokeLinejoin="round"
+              style={{ transform: simOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }}>
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+
+          {simOpen && (
+            <div className="px-4 pb-4 reveal">
+              <div className="text-[10px] mb-3" style={{ color: 'var(--muted)' }}>
+                "Ne kadar dayanırım?" sorusunun cevabı. 12 aylık projeksiyon sabit bir ufka
+                bakar; bu tablo parayı tükenene kadar takip eder ve beklediğin aylık iş
+                gelirini de hesaba katar. Mevduat ({projAmt(depositTry)}) faiz işler; vadesiz
+                hesaplar ({projAmt(Math.max(0, cashTry - depositTry))}) ve yatırımlar önce
+                harcanır, mevduat en son kırılır.
+              </div>
+
+              {/* Hisse ve fonlar da gerektiğinde nakde çevrilebilir */}
+              <label className="flex items-center gap-2 mb-3 cursor-pointer">
+                <input type="checkbox" checked={simWithInvest} onChange={e => setSimWithInvest(e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: 'var(--primary)' }} />
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--text)' }}>
+                  Yatırımları da dahil et
+                </span>
+                <span className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+                  +{projAmt(investTry)} hisse &amp; fon
+                </span>
+              </label>
+
+              <div className="text-[10px] mb-3 mono" style={{ color: 'var(--muted)' }}>
+                Başlangıç: {projAmt(cashTry + (simWithInvest ? investTry : 0))}
+              </div>
+
+              <div className="flex flex-wrap gap-2 mb-3">
+                {[
+                  { label: 'Net yıllık faiz %', value: simRate === '' ? defaultNetRate.toFixed(1) : simRate, set: setSimRate,
+                    hint: `brüt %${grossDepositRate.toFixed(1)} · stopaj %${simStopaj}` },
+                  { label: 'Stopaj %', value: simStopaj, set: setSimStopaj, hint: 'banka rakamlarından doğrulandı' },
+                  { label: 'Ortalama aylık iş geliri ₺', value: simExtra, set: setSimExtra, hint: 'yeni işlerden beklenen net kâr' },
+                  { label: 'Yıllık gider artışı %', value: simInflation, set: setSimInflation, hint: 'enflasyon etkisi' },
+                ].map(f => (
+                  <div key={f.label} style={{ flex: '1 1 45%', minWidth: 130 }}>
+                    <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--muted)' }}>{f.label}</label>
+                    <input value={f.value} onChange={e => f.set(e.target.value)} inputMode="decimal"
+                      className="w-full mono text-[13px] font-semibold px-2 py-1.5 rounded-lg"
+                      style={{ background: 'var(--bg4)', border: '1px solid var(--border)', color: 'var(--text)' }} />
+                    <div className="text-[9px] mt-0.5" style={{ color: 'var(--muted)' }}>{f.hint}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Aylık iş geliri arttıkça ne kadar dayandığı — asıl soru bu */}
+              <div className="rounded-xl p-3 mb-3" style={{ background: 'var(--bg4)' }}>
+                <div className="text-[10px] uppercase tracking-wide font-semibold mb-2" style={{ color: 'var(--muted)' }}>
+                  Ayda ne kadar iş alırsam, ne kadar dayanırım
+                </div>
+                {[0, 50000, 100000, 150000, 200000].map(k => {
+                  const r = runSim(netRate, k)
+                  const secili = Math.abs(num(simExtra) - k) < 1
+                  return (
+                    <div key={k} className="flex items-center justify-between py-1"
+                      style={{ borderBottom: '1px solid var(--border)' }}>
+                      <span className="mono text-[11px]" style={{ color: secili ? 'var(--text)' : 'var(--muted)', fontWeight: secili ? 700 : 400 }}>
+                        {k === 0 ? 'hiç iş yok' : projAmt(k) + '/ay'}
+                      </span>
+                      <span className="text-[12px] font-semibold"
+                        style={{ color: r.months === null ? '#30a46c' : r.months >= 24 ? 'var(--text)' : '#e5a000' }}>
+                        {durationLabel(r.months)}
+                      </span>
+                    </div>
+                  )
+                })}
+                <div className="flex items-center justify-between pt-1.5 mt-1">
+                  <span className="text-[11px]" style={{ color: 'var(--muted)' }}>Toplam faiz getirisi</span>
+                  <span className="mono text-[12px] font-bold" style={{ color: '#30a46c' }}>
+                    {projAmt(sim.interestTotal)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pb-1.5 mb-1 text-[10px] font-semibold uppercase tracking-wide"
+                style={{ color: 'var(--muted)', borderBottom: '1px solid var(--border)' }}>
+                <div className="shrink-0 w-16">Yıl sonu</div>
+                <div className="flex-1 text-right">Faiz geliri</div>
+                <div className="flex-1 text-right">Bakiye</div>
+              </div>
+              <div className="flex flex-col">
+                {sim.marks.slice(0, 10).map((mk, i, arr) => (
+                  <div key={`${mk.m.year}-${mk.m.month}`} className="flex items-center gap-2 py-1.5"
+                    style={{ borderBottom: i < arr.length - 1 ? '1px solid var(--border)' : 'none' }}>
+                    <div className="shrink-0 w-16 text-[11px] font-medium">
+                      {MONTH_NAMES[mk.m.month - 1].substring(0, 3)} {String(mk.m.year).slice(2)}
+                    </div>
+                    <div className="flex-1 text-right mono text-[11px]" style={{ color: '#30a46c' }}>
+                      +{projAmt(mk.interestYear)}
+                    </div>
+                    <div className="flex-1 text-right mono text-[11px] font-bold"
+                      style={{ color: mk.balance <= 0 ? '#e5484d' : 'var(--text)' }}>
+                      {mk.balance <= 0 ? 'bitti' : projAmt(mk.balance)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="text-[9px] mt-2" style={{ color: 'var(--muted)' }}>
+                Faiz her ay bakiyeye eklenir (bileşik). Kredi taksitleri bitiş tarihlerinde,
+                düzenli giderler bitiş tarihi varsa o tarihte düşer. Yatırımlar ve alacaklar
+                başlangıç tutarına dahil değildir — yalnızca nakit ve mevduat.
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ===== CHART ===== */}
+        <div className="mx-4 mt-4 glass p-4">
+          <div className="text-xs font-bold mb-2" style={{ color: 'var(--text)' }}>Aylık Gider Trendi</div>
+          <ResponsiveContainer width="100%" height={120}>
+            <BarChart data={chartData} barSize={20}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#8790a5' }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 9, fill: '#8790a5' }} axisLine={false} tickLine={false} width={40} tickFormatter={(v: number) => v >= 1000 ? `${(v/1000).toFixed(0)}k` : String(v)} />
+              <Tooltip formatter={(v: number) => [fmt(v), 'Tutar']} contentStyle={{ borderRadius: 12, border: '1px solid var(--border)', fontSize: 12 }} />
+              <Bar dataKey="tutar" fill="#1e3a5f" radius={[4, 4, 0, 0]} />
+              <defs><linearGradient id="navyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#2b2d6e" /><stop offset="100%" stopColor="#4a4db0" /></linearGradient></defs>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+            </>
+          )
+        })()}
+
+
+        {/* ===== ALACAK ERTELEME MODALI ===== */}
+        {erteleModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
+            onClick={e => { if (e.target === e.currentTarget) { setErteleModal(null); setErteleDate('') } }}>
+            <div className="glass p-6 w-full max-w-sm scale-in">
+              <div className="text-base font-bold mb-1">Alacağı Ertele</div>
+              <div className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
+                <span className="font-semibold" style={{ color: 'var(--text)' }}>{erteleModal.person_name}</span>
+                <span className="mono ml-2 font-bold">{fmt(erteleModal.amount, erteleModal.currency)}</span>
+                <div className="text-[11px] mt-1">
+                  Mevcut vade: {new Date(erteleModal.due_date).toLocaleDateString('tr-TR')}
+                </div>
+              </div>
+              <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>
+                Yeni vade
+              </label>
+              <input type="date" value={erteleDate} onChange={e => setErteleDate(e.target.value)} className="input mb-2" />
+              <div className="text-[10px] mb-4" style={{ color: 'var(--muted)' }}>
+                Eski vade nota yazılır, böylece kaç kez ertelendiği kayıtta kalır.
+              </div>
+              <div className="flex gap-3">
+                <button onClick={() => { setErteleModal(null); setErteleDate('') }} className="btn-outline flex-1 py-3 text-sm">İptal</button>
+                <button onClick={handleErtele} disabled={erteleSaving || !erteleDate} className="btn-primary flex-1 py-3 text-sm">
+                  {erteleSaving ? 'Kaydediliyor...' : 'Ertele'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== PAY MODAL ===== */}
+        {payModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
+            onClick={e => { if (e.target === e.currentTarget) { setPayModal(null); setPayAmount(''); setPayAccountId(null); setPayMethod('hesap'); setPayCardId(null) } }}>
+            <div className="glass p-6 w-full max-w-sm scale-in">
+              <div className="text-base font-bold mb-1">{payModal.overdue ? 'Geçmiş Ödemeyi Onayla' : 'Ödeme Yap'}</div>
+              <div className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
+                <span className="font-semibold" style={{ color: 'var(--text)' }}>{payModal.name}</span>
+                <span className="mono ml-2 font-bold">{fmt(payModal.amount, payModal.currency)}</span>
+                {payModal.paidAmount > 0 && (
+                  <span className="mono ml-2 text-[12px]" style={{ color: '#e5a000' }}>
+                    · {fmt(payModal.paidAmount, payModal.currency)} ödendi
+                  </span>
+                )}
+              </div>
+
+              {/* O aya ait ödeme hareketleri — muhasebe defteri gibi */}
+              {payModal.payRecords.length > 0 && (
+                <div className="mb-4 rounded-xl p-3" style={{ background: 'var(--bg4)' }}>
+                  <div className="text-[10px] uppercase tracking-wide font-semibold mb-2" style={{ color: 'var(--muted)' }}>
+                    Bu ayki ödemeler
+                  </div>
+                  {payModal.payRecords.map(rec => (
+                    <div key={rec.id} className="flex items-center gap-2 py-1">
+                      <span className="text-[11px] flex-1" style={{ color: 'var(--muted)' }}>
+                        {rec.date ? new Date(rec.date).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' }) : '—'}
+                        {rec.notes && <span className="ml-1.5">{methodLabel(rec.notes)}</span>}
+                      </span>
+                      <span className="mono text-[12px] font-semibold" style={{ color: '#30a46c' }}>
+                        {fmt(rec.amount, payModal.currency)}
+                      </span>
+                      <button onClick={() => handleDeleteRecord(rec.id)} disabled={deletingRecId === rec.id}
+                        aria-label="Bu ödemeyi sil"
+                        className="flex items-center justify-center" style={{ width: 20, height: 20, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: 0 }}>
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                          <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+                        </svg>
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between pt-1.5 mt-1" style={{ borderTop: '1px solid var(--border)' }}>
+                    <span className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>Kalan</span>
+                    <span className="mono text-[12px] font-bold" style={{ color: '#e5484d' }}>
+                      {fmt(Math.max(0, payModal.amount - payModal.paidAmount), payModal.currency)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Tutar — kalandan azı girilirse kısmi ödeme olarak kaydedilir */}
+              <div className="mb-4">
+                <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>
+                  Ödenen tutar
+                </label>
+                <input value={payAmount} onChange={e => setPayAmount(e.target.value)} inputMode="decimal"
+                  className="input mono font-semibold" />
+                <div className="text-[10px] mt-1" style={{ color: 'var(--muted)' }}>
+                  Kalandan az girersen kısmi ödeme olarak kaydedilir, kalem listede kalmaya devam eder.
+                </div>
+              </div>
+
+              {/* Payment method tabs */}
+              <div className="flex gap-1.5 mb-4 p-1 rounded-xl" style={{ background: 'var(--glass-fill-soft)' }}>
+                {([['hesap', 'Hesaptan', IconBank], ['kredi_karti', 'Kredi Kartı', IconCreditCard], ['nakit', 'Nakit', IconCash]] as const).map(([val, label, Icon]) => (
+                  <button key={val} onClick={() => setPayMethod(val)}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] font-semibold transition-all"
+                    style={{
+                      background: payMethod === val ? 'var(--bg2)' : 'transparent',
+                      boxShadow: payMethod === val ? 'var(--shadow)' : 'none',
+                      color: payMethod === val ? 'var(--primary)' : 'var(--muted)',
+                    }}>
+                    <Icon size={14} color={payMethod === val ? 'var(--primary)' : undefined} strokeWidth={2} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Payment source selection */}
+              {payMethod === 'hesap' && (
+                <div className="mb-4">
+                  <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>Hangi hesaptan?</label>
+                  <select value={payAccountId || ''} onChange={e => setPayAccountId(Number(e.target.value))} className="input">
+                    {accounts.map(a => <option key={a.id} value={a.id}>{a.name} — {fmt(a.balance, a.currency)}</option>)}
+                  </select>
+                </div>
+              )}
+              {payMethod === 'kredi_karti' && (
+                <div className="mb-4">
+                  {creditCards.length === 0 ? (
+                    // Kayıtlı kart yokken boş bir açılır menü göstermek "bozuk"
+                    // hissi veriyordu — ne olduğunu ve ne yapılacağını söyle
+                    <div className="p-3 rounded-xl text-[12px]" style={{ background: 'rgba(229,160,0,0.08)', color: '#e5a000' }}>
+                      <div className="font-semibold mb-1">Kayıtlı kredi kartın yok</div>
+                      <div style={{ color: 'var(--muted)' }}>
+                        Kartla ödeme yapabilmek için önce <a href="/loans" className="font-semibold" style={{ color: '#e5a000' }}>Krediler &rsaquo; Kartlar</a>{' '}
+                        bölümünden kart eklemelisin. Şimdilik <b>Nakit</b> veya <b>Hesaptan</b> seçebilirsin.
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>Hangi kart?</label>
+                      <select value={payCardId || ''} onChange={e => setPayCardId(Number(e.target.value))} className="input">
+                        <option value="">Kart seçin...</option>
+                        {creditCards.map(c => <option key={c.id} value={c.id}>{c.name} ({c.bank})</option>)}
+                      </select>
+                    </>
+                  )}
+                </div>
+              )}
+              {payMethod === 'nakit' && (
+                <div className="mb-4 p-3 rounded-xl text-[12px]" style={{ background: 'rgba(99,102,241,0.06)', color: '#6366f1' }}>
+                  Nakit ödeme olarak kaydedilecek. Hesap bakiyesinden düşülmez.
+                </div>
+              )}
+
+              <div className="flex gap-3">
+                <button onClick={() => { setPayModal(null); setPayAmount(''); setPayAccountId(null); setPayMethod('hesap'); setPayCardId(null) }} className="btn-outline flex-1 py-3 text-sm">İptal</button>
+                <button onClick={handlePay}
+                  disabled={paying || (payMethod === 'hesap' && !payAccountId) || (payMethod === 'kredi_karti' && !payCardId)}
+                  className="btn-primary flex-1 py-3 text-sm">{paying ? 'Kaydediliyor...' : 'Onayla'}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== UNDO CONFIRMATION MODAL ===== */}
+        {undoConfirm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
+            onClick={e => { if (e.target === e.currentTarget) setUndoConfirm(null) }}>
+            <div className="glass p-6 w-full max-w-sm scale-in">
+              <div className="text-base font-bold mb-1">Ödemeyi Geri Al</div>
+              <div className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
+                <span className="font-semibold" style={{ color: 'var(--text)' }}>{undoConfirm.name}</span>
+                <span className="mono ml-2 font-bold">{fmt(undoConfirm.amount, undoConfirm.currency)}</span>
+                <div className="mt-2 text-[12px]">Bu ödeme kaydını silmek istediğinize emin misiniz? Ödeme tekrar &quot;bekleyen&quot; durumuna dönecek.</div>
+              </div>
+              <div className="flex gap-3">
+                <button onClick={() => setUndoConfirm(null)} className="btn-outline flex-1 py-3 text-sm">İptal</button>
+                <button onClick={handleUndo} disabled={undoing}
+                  className="flex-1 py-3 text-sm rounded-xl font-semibold"
+                  style={{ background: 'rgba(229,72,77,0.1)', color: '#e5484d', border: '1px solid rgba(229,72,77,0.3)' }}>
+                  {undoing ? 'Geri aliniyor...' : 'Geri Al'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== BU AYIN TUTARINI DÜZENLE ===== */}
+        {amountModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
+            onClick={e => { if (e.target === e.currentTarget) setAmountModal(null) }}>
+            <div className="glass p-6 w-full max-w-sm scale-in">
+              <div className="text-base font-bold mb-1">{amountModal.name}</div>
+              <div className="text-[12px] mb-4" style={{ color: 'var(--muted)' }}>
+                {monthLabel(selectedMonth)} için tutar. Giderin normal tutarı
+                <span className="mono font-semibold" style={{ color: 'var(--text)' }}> {fmt(amountModal.baseAmount ?? amountModal.amount, amountModal.currency)} </span>
+                olarak kalır, yalnızca bu ay değişir.
+              </div>
+              <input
+                value={amountInput}
+                onChange={e => setAmountInput(e.target.value)}
+                type="number"
+                inputMode="decimal"
+                autoFocus
+                className="input mono text-lg"
+                placeholder="0"
+              />
+              <div className="flex gap-3 mt-4">
+                <button onClick={() => setAmountModal(null)} className="btn-outline flex-1 py-3 text-sm">İptal</button>
+                <button onClick={handleAmountSave} disabled={amountSaving} className="btn-primary flex-1 py-3 text-sm">
+                  {amountSaving ? 'Kaydediliyor...' : 'Kaydet'}
+                </button>
+              </div>
+              {amountModal.overrideId && (
+                <button onClick={handleAmountReset} disabled={amountSaving}
+                  className="w-full mt-2 py-2.5 text-[12px] rounded-xl font-semibold"
+                  style={{ background: 'transparent', color: 'var(--muted)', border: 'none', cursor: 'pointer' }}>
+                  Normal tutara dön ({fmt(amountModal.baseAmount ?? 0, amountModal.currency)})
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -3,126 +3,93 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 import QuickAdd from './QuickAdd'
-import { IconHome, IconBank, IconCreditCard, IconCalendar, IconPlus, IconSettings } from './Icons'
+import { IconHome, IconWallet, IconTrendUp, IconPlus, IconSettings } from './Icons'
 
-const ACTIVE = '#ffffff'
-const INACTIVE = 'rgba(255,255,255,0.35)'
+const NAVY = '#1e3a5f'
+const MUTED = '#5b6170'
 
-const navItemsLeft = [
-  { href: '/',         Icon: IconHome },
-  { href: '/accounts', Icon: IconBank },
-]
-const navItemsRight = [
-  { href: '/loans',     Icon: IconCreditCard },
-  { href: '/recurring', Icon: IconCalendar },
-]
-const allNavItems = [
-  { href: '/',         Icon: IconHome,       label: 'Ana' },
-  { href: '/accounts', Icon: IconBank,       label: 'Hesaplar' },
-  { href: '/loans',    Icon: IconCreditCard, label: 'Krediler' },
-  { href: '/recurring',Icon: IconCalendar,   label: 'Giderler' },
+// Para sekmesi, ayrıntı sayfalarında da seçili görünür
+const PARA_ROUTES = ['/para', '/accounts', '/investments', '/debts', '/loans', '/recurring', '/projects']
+
+const TABS = [
+  { href: '/', label: 'Bugün', Icon: IconHome, slot: 0 },
+  { href: '/para', label: 'Para', Icon: IconWallet, slot: 1 },
+  { href: '/plan', label: 'Plan', Icon: IconTrendUp, slot: 3 },
+  { href: '/settings', label: 'Ayarlar', Icon: IconSettings, slot: 4 },
 ]
 
-function NavBtn({ href, Icon, active }: { href: string; Icon: any; active: boolean }) {
-  return (
-    <Link href={href} style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 48, height: 48 }}>
-      <div style={{
-        width: 40, height: 40, borderRadius: '50%',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: active ? 'rgba(255,255,255,0.15)' : 'transparent',
-        transition: 'all 0.2s',
-      }}>
-        <Icon color={active ? ACTIVE : INACTIVE} size={21} strokeWidth={2.2} />
-      </div>
-    </Link>
-  )
+function activeHref(pathname: string) {
+  if (PARA_ROUTES.includes(pathname)) return '/para'
+  return TABS.find(t => t.href === pathname)?.href ?? '/'
 }
 
 export default function BottomNav() {
   const pathname = usePathname()
   const [showQuickAdd, setShowQuickAdd] = useState(false)
-  const isAccountsActive = pathname === '/accounts' || pathname === '/investments' || pathname === '/debts' || pathname === '/projects'
+  const active = activeHref(pathname)
+  const activeSlot = TABS.find(t => t.href === active)?.slot ?? 0
 
   return (
     <>
-      {/* Desktop Sidebar */}
+      {/* Masaüstü kenar çubuğu */}
       <aside className="app-sidebar">
-        <div className="px-6 mb-8">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-extrabold text-white"
-              style={{ background: 'linear-gradient(135deg, var(--grad-start), var(--grad-end))' }}>F</div>
-            <div>
-              <div className="text-sm font-bold" style={{ color: 'var(--text)' }}>Finans</div>
-              <div className="text-[10px]" style={{ color: 'var(--muted)' }}>Asistan</div>
-            </div>
-          </div>
+        <div className="px-6 mb-8 flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-extrabold text-white" style={{ background: NAVY }}>F</div>
+          <div className="text-sm font-bold" style={{ color: 'var(--text)' }}>Finans</div>
         </div>
-        <nav className="flex flex-col gap-1 px-4">
-          {allNavItems.map((item) => {
-            const active = item.href === '/accounts' ? isAccountsActive : pathname === item.href
+        <nav className="flex flex-col gap-1 px-4" aria-label="Ana menü">
+          {TABS.map(t => {
+            const on = t.href === active
             return (
-              <Link key={item.href} href={item.href}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium"
-                style={{ background: active ? 'var(--accent-light)' : 'transparent', color: active ? 'var(--primary)' : 'var(--muted)', textDecoration: 'none' }}>
-                <item.Icon color={active ? 'var(--primary)' : undefined} size={20} strokeWidth={2.2} />
-                <span>{item.label}</span>
+              <Link key={t.href} href={t.href} aria-current={on ? 'page' : undefined}
+                className="flex items-center gap-3 px-3 rounded-xl text-sm"
+                style={{ minHeight: 44, background: on ? '#e6edf5' : 'transparent', color: on ? NAVY : MUTED, fontWeight: on ? 700 : 500, textDecoration: 'none', transition: 'background .2s, color .2s' }}>
+                <t.Icon color={on ? NAVY : MUTED} size={20} strokeWidth={1.9} />
+                <span>{t.label}</span>
               </Link>
             )
           })}
-          <button onClick={() => setShowQuickAdd(true)}
-            className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold mt-4"
-            style={{ background: 'linear-gradient(135deg, var(--grad-start), var(--grad-mid))', color: '#fff', border: 'none', cursor: 'pointer', boxShadow: '0 4px 12px rgba(0,0,0,0.3)' }}>
-            <IconPlus color="#fff" size={20} strokeWidth={2.5} />
-            <span>Hızlı Ekle</span>
+          <button onClick={() => setShowQuickAdd(true)} className="nav-plus flex items-center gap-3 px-3 rounded-xl text-sm font-semibold mt-4"
+            style={{ minHeight: 44, background: '#0f766e', color: '#fff', border: 'none', cursor: 'pointer' }}>
+            <IconPlus color="#fff" size={20} strokeWidth={2.4} />
+            <span>Ekle</span>
           </button>
-          <Link href="/settings"
-            className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium mt-auto"
-            style={{ color: pathname === '/settings' ? 'var(--primary)' : 'var(--muted)', background: pathname === '/settings' ? 'var(--accent-light)' : 'transparent', textDecoration: 'none', marginTop: 'auto' }}>
-            <IconSettings color={pathname === '/settings' ? 'var(--primary)' : undefined} size={20} strokeWidth={2.2} />
-            <span>Ayarlar</span>
-          </Link>
         </nav>
       </aside>
 
-      {/* Mobile Bottom Nav — floating pill, 20px from bottom */}
-      <nav className="fixed bottom-0 left-0 right-0 z-50 bottom-nav-mobile"
-        style={{ display: 'flex', justifyContent: 'center', paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)', paddingLeft: 30, paddingRight: 30 }}>
-
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-evenly',
-          borderRadius: 9999,
-          background: 'linear-gradient(135deg, var(--grad-start), var(--grad-mid))',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          padding: '6px 12px',
-          gap: 0,
-          width: '100%',
+      {/* Telefon: yüzen hap, ortada + */}
+      <nav className="fixed bottom-0 left-0 right-0 z-50 bottom-nav-mobile" aria-label="Ana menü"
+        style={{ display: 'flex', justifyContent: 'center', padding: '0 16px calc(env(safe-area-inset-bottom, 0px) + 14px)' }}>
+        <div className="nav-pill" style={{
+          position: 'relative', width: '100%', maxWidth: 440, padding: 6, borderRadius: 9999,
+          background: '#ffffff', border: '1px solid #e8e8e2', boxShadow: '0 10px 30px rgba(30,58,95,0.16)',
+          display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 2, alignItems: 'center',
         }}>
-          <NavBtn href="/" Icon={IconHome} active={pathname === '/'} />
-          <NavBtn href="/accounts" Icon={IconBank} active={isAccountsActive} />
-
-          {/* Center FAB — Siri glow */}
-          <div style={{ position: 'relative', margin: '0 4px', flexShrink: 0 }}>
-            <div className="animate-halo-spin" style={{
-              position: 'absolute', inset: -4, borderRadius: '50%',
-              background: 'conic-gradient(from 0deg, #4a4db0, #818cf8, #c7d2fe, #818cf8, #4a4db0)',
-              opacity: 0.55, filter: 'blur(4px)',
-            }} />
-            <button onClick={() => setShowQuickAdd(true)}
-              style={{
-                width: 50, height: 50, borderRadius: '50%',
-                background: 'linear-gradient(135deg, #4a4db0, #6366f1)',
-                border: '2px solid rgba(165,180,252,0.4)',
-                cursor: 'pointer', position: 'relative',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-              <IconPlus color="#fff" size={22} strokeWidth={2.5} />
-            </button>
-          </div>
-
-          <NavBtn href="/loans" Icon={IconCreditCard} active={pathname === '/loans'} />
-          <NavBtn href="/recurring" Icon={IconCalendar} active={pathname === '/recurring'} />
+          {/* Seçili sekmenin vurgusu sekmeler arasında kayar */}
+          <div aria-hidden="true" className="nav-indicator" style={{
+            position: 'absolute', top: 6, bottom: 6, left: 6,
+            width: 'calc((100% - 12px - 8px) / 5)', borderRadius: 9999, background: '#e6edf5',
+            transform: `translateX(calc(${activeSlot} * (100% + 2px)))`,
+          }} />
+          {[0, 1, 2, 3, 4].map(slot => {
+            if (slot === 2) return (
+              <button key="plus" onClick={() => setShowQuickAdd(true)} aria-label="Ekle" className="nav-plus"
+                style={{ justifySelf: 'center', width: 54, height: 54, borderRadius: 27, border: 'none', cursor: 'pointer',
+                  background: '#0f766e', boxShadow: '0 6px 16px rgba(15,118,110,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <IconPlus color="#fff" size={24} strokeWidth={2.4} />
+              </button>
+            )
+            const t = TABS.find(x => x.slot === slot)!
+            const on = t.href === active
+            return (
+              <Link key={t.href} href={t.href} aria-current={on ? 'page' : undefined}
+                style={{ position: 'relative', minHeight: 54, borderRadius: 9999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
+                  fontSize: 11, fontWeight: on ? 700 : 500, color: on ? NAVY : MUTED, textDecoration: 'none', transition: 'color .25s' }}>
+                <t.Icon color={on ? NAVY : MUTED} size={20} strokeWidth={1.9} />
+                {t.label}
+              </Link>
+            )
+          })}
         </div>
       </nav>
 

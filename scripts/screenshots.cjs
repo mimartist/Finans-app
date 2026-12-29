@@ -7,7 +7,7 @@ const { mkdirSync } = require('fs')
 
 const BASE = process.env.SHOTS_URL || 'http://localhost:3000'
 const OUT = process.env.SHOTS_DIR || 'screenshots'
-const pages = (process.env.SHOTS_PAGES || '/,/accounts,/loans,/recurring,/debts,/investments,/projects,/settings').split(',')
+const pages = (process.env.SHOTS_PAGES || '/,/para,/plan,/accounts,/loans,/recurring,/debts,/investments,/projects,/settings').split(',')
 const devices = [
   { name: 'mobil', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
   { name: 'masaustu', viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 },
