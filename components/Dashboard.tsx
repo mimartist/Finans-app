@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import AnimatedNumber from '@/components/AnimatedNumber'
 import BalanceChart from '@/components/BalanceChart'
+import Donut from '@/components/Donut'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, daysUntil, daysUntilLabel, isDemo, authHeaders, localDateStr, isActiveInMonth, depositGain, loanNote, isLoanPayment } from '@/lib/supabase'
 import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp, IconRefresh, IconCheck, IconDollar, IconBriefcase, IconShield, IconCalendar, IconCreditCard, IconSettings, IconCash } from '@/components/Icons'
@@ -1364,20 +1365,45 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
           const kalanAlacak = alacakList.slice(3)
           return (
             <>
-              <div className="mx-4 mt-3 v2-card p-5">
-                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Net varlık</div>
-                <div className="num text-[36px] font-bold mt-0.5"><AnimatedNumber value={varlik + projeNetTry - borc} format={n => (n < 0 ? '−' : '') + short(n)} /></div>
-                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
-                  {short(varlik)} varlık {projeOzet.length > 0 ? `${projeNetTry >= 0 ? '+' : '−'} ${short(Math.abs(projeNetTry))} işler ` : ''}− {short(borc)} borç
-                </div>
-                <div className="flex h-3 rounded-full overflow-hidden mt-3.5 gap-0.5">
-                  <div className="v2-bar" style={{ width: pct(nakit), background: '#1e3a5f' }} />
-                  <div className="v2-bar" style={{ width: pct(yatirim), background: '#0f766e' }} />
-                  <div className="v2-bar" style={{ width: pct(alacak), background: '#7aa7a1' }} />
-                </div>
-                <div className="flex gap-3.5 mt-2.5 text-xs flex-wrap" style={{ color: 'var(--muted)' }}>
-                  <span><b style={{ color: '#1e3a5f' }}>■</b> Nakit</span><span><b style={{ color: '#0f766e' }}>■</b> Yatırım</span><span><b style={{ color: '#7aa7a1' }}>■</b> Alacak</span>
-                </div>
+              <div className="mx-4 mt-3 v2-chart-card">
+                {(() => {
+                  const net = varlik + projeNetTry - borc
+                  const parts = [
+                    { label: 'Nakit', value: nakit, color: '#1e3a5f' },
+                    { label: 'Yatırım', value: yatirim, color: '#0f766e' },
+                    { label: 'Alacak', value: alacak + Math.max(0, projeNetTry), color: '#7aa7a1' },
+                  ]
+                  const tot = parts.reduce((t, p2) => t + p2.value, 0) || 1
+                  return (
+                    <div className="flex items-center gap-4">
+                      <Donut parts={parts}
+                        center={<span className="num text-[22px] font-bold"><AnimatedNumber value={net} format={n => (n < 0 ? '−' : '') + short(n)} /></span>}
+                        sub="net varlık" />
+                      <div className="dn-legend">
+                        {parts.map(p2 => (
+                          <div key={p2.label} className="dn-legend-row">
+                            <span className="dn-dot" style={{ background: p2.color }} />
+                            <span className="flex-1" style={{ color: 'var(--muted)' }}>{p2.label}</span>
+                            <span className="num font-semibold">{short(p2.value)}</span>
+                          </div>
+                        ))}
+                        <div className="dn-legend-row" style={{ borderTop: '1px solid #efefea', paddingTop: 8 }}>
+                          <span className="dn-dot" style={{ background: '#e3a08c' }} />
+                          <span className="flex-1" style={{ color: 'var(--muted)' }}>Borç</span>
+                          <span className="num font-semibold" style={{ color: '#9a3412' }}>−{short(borc)}</span>
+                        </div>
+                        {projeNetTry < 0 && (
+                          <div className="dn-legend-row">
+                            <span className="dn-dot" style={{ background: '#e8c3b5' }} />
+                            <span className="flex-1" style={{ color: 'var(--muted)' }}>İşler (net)</span>
+                            <span className="num font-semibold" style={{ color: '#9a3412' }}>−{short(-projeNetTry)}</span>
+                          </div>
+                        )}
+                        <div className="text-[11px]" style={{ color: 'var(--muted)' }}>Nakit varlığın %{Math.round(nakit / tot * 100)}'i</div>
+                      </div>
+                    </div>
+                  )
+                })()}
               </div>
 
               <Section title="Nakit" total={short(nakit)} href="/accounts">
@@ -1467,15 +1493,14 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 <div className="text-sm" style={{ color: 'var(--muted)' }}>
                   {simPlan.endMonth ? `${monthLabel(simPlan.endMonth)}'${yilEki(simPlan.endMonth.year)} kadar` : `2 yıl sonra hâlâ ${short(series[N - 1])}`}
                 </div>
-                <div role="img" aria-label="Önümüzdeki 24 ayın nakit bakiyesi" className="flex items-end gap-[3px] h-[140px] mt-[18px] pb-1" style={{ borderBottom: '1px solid var(--border)' }}>
-                  {series.map((v, i) => (
-                    <div key={i} className="v2-col" style={{ height: v > 0 ? Math.max(4, Math.round(v / maxV * 130)) : 4, backgroundColor: v > 1000000 ? '#0f766e' : v > 0 ? '#e0a458' : '#d1453b' }} />
-                  ))}
-                </div>
-                <div className="flex justify-between text-[11px] mt-1.5" style={{ color: 'var(--muted)' }}>
-                  <span>{MONTH_NAMES[currentMonth.month - 1].slice(0, 3)} {String(currentMonth.year).slice(2)}</span>
-                  <span>{(() => { const m = monthOffset(currentMonth, 12); return `${MONTH_NAMES[m.month - 1].slice(0, 3)} ${String(m.year).slice(2)}` })()}</span>
-                  <span>{(() => { const m = monthOffset(currentMonth, N - 1); return `${MONTH_NAMES[m.month - 1].slice(0, 3)} ${String(m.year).slice(2)}` })()}</span>
+                <BalanceChart key={planGelir} start={cashTry + investTry} series={simPlan.series} months={N}
+                  compare={planGelir > 0 ? simZero.series : undefined}
+                  startYear={currentMonth.year} startMonth={currentMonth.month} format={short}
+                  targets={checkpoints.map(c => ({ i: idxOf(c.check_date) + 1, v: c.target_amount, ok: (c.actual_amount ?? simPlan.series[idxOf(c.check_date)] ?? 0) >= c.target_amount })).filter(t => t.i > 0)} />
+                <div className="flex gap-4 text-[11px] mt-1" style={{ color: 'var(--muted)' }}>
+                  <span><b style={{ color: '#0f766e' }}>━</b> bu senaryo</span>
+                  {planGelir > 0 && <span><b style={{ color: '#9aa0aa' }}>┅</b> hiç iş gelmezse</span>}
+                  {checkpoints.length > 0 && <span><b style={{ color: '#0f766e' }}>◇</b> kontrol noktası</span>}
                 </div>
               </div>
 
