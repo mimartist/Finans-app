@@ -497,7 +497,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const incomeItemsForMonth = useCallback((y: number, mo: number) => {
     const items: { id: string; name: string; amount: number; currency: string; kind: 'duzenli' | 'mevduat' | 'alacak'; day?: number; debtId?: number }[] = []
 
-    allAlacak.filter(d => d.is_recurring).forEach(d => items.push({
+    // "Runway'e katma" işaretli düzenli alacaklar (belirsiz maaş) gelir sayılmaz;
+    // biriktikleri ay yine Para'da ve Bugün'de görünür
+    allAlacak.filter(d => d.is_recurring && (d as any).in_forecast !== false).forEach(d => items.push({
       id: `inc_rec_${d.id}`,
       name: d.person_name, amount: d.amount, currency: d.currency,
       kind: 'duzenli', day: d.expected_day, debtId: d.id,
