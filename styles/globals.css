@@ -609,7 +609,9 @@ select.input {
     position: fixed; top: 0; left: 0; bottom: 0; z-index: 40;
     padding: 28px 0;
   }
-  .app-main { margin-left: 240px; flex: 1; max-width: 840px; padding-bottom: 40px !important; }
+  /* İçerik kenar çubuğunun sağında kalan alanda ortalanır, en fazla ~960px */
+  .app-main { margin-left: 240px; flex: 1; max-width: none; min-width: 0;
+    padding-inline: max(8px, calc((100vw - 240px - 960px) / 2)); padding-top: 12px; padding-bottom: 40px !important; }
   .bottom-nav-mobile { display: none !important; }
   .bottom-nav-pill { display: none !important; }
 }
