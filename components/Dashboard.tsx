@@ -499,7 +499,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
 
     // "Runway'e katma" işaretli düzenli alacaklar (belirsiz maaş) gelir sayılmaz;
     // biriktikleri ay yine Para'da ve Bugün'de görünür
-    allAlacak.filter(d => d.is_recurring && (d as any).in_forecast !== false).forEach(d => items.push({
+    allAlacak.filter(d => d.is_recurring && (d as any).in_forecast !== false)
+      .filter(d => { const e = (d as any).end_date; if (!e) return true; const ed = new Date(e); return new Date(y, mo - 1, 1) <= ed })
+      .forEach(d => items.push({
       id: `inc_rec_${d.id}`,
       name: d.person_name, amount: d.amount, currency: d.currency,
       kind: 'duzenli', day: d.expected_day, debtId: d.id,
@@ -561,6 +563,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const [simInflation, setSimInflation] = useState('0') // yıllık gider artışı (%)
   // Hisse ve fonlar da gerektiğinde bozulabilir — varsayılan olarak dahil
   const [simWithInvest, setSimWithInvest] = useState(true)
+  // Faiz her ay bu kadar puan düşer (brüt, %15 taban); fon aylık getirisi
+  const [simRateDrop, setSimRateDrop] = useState('1')
+  const [simFonAylik, setSimFonAylik] = useState('3')
 
   const num = (s: string) => { const v = parseFloat(s.replace(',', '.')); return isNaN(v) ? 0 : v }
   const defaultNetRate = grossDepositRate * (1 - num(simStopaj) / 100)
@@ -576,12 +581,19 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const investTry = allInvestTry > 0 ? allInvestTry : investTotalTry
 
   const runSim = useCallback((annualNetPct: number, isGeliri?: number) => {
-    const monthlyRate = annualNetPct / 100 / 12
     const infl = num(simInflation) / 100
     const extra = isGeliri ?? num(simExtra)
-    // Faiz işlemeyen kova: vadesiz hesaplar (+ istenirse hisse/fon)
-    let idle = Math.max(0, cashTry - depositTry) + (simWithInvest ? investTry : 0)
+    const netCarpan = 1 - num(simStopaj) / 100
+    const dusus = num(simRateDrop) * netCarpan        // net puan / ay
+    const taban = 15 * netCarpan
+    const fonAylik = num(simFonAylik) / 100
+    // Üç kova: mevduat (düşen faiz), fon (aylık getiri), getirisiz (vadesiz,
+    // döviz, hisse). Harcama sırası: getirisiz → fon → mevduat.
+    const fonStart = simWithInvest ? Math.min(fonTry, investTry) : 0
+    let fon = fonStart
+    let idle = Math.max(0, cashTry - depositTry) + (simWithInvest ? investTry - fonStart : 0)
     let deposit = depositTry
+    const rows: { m: MonthKey; out: number; income: number; faiz: number; net: number; cumulative: number }[] = []
     let interestTotal = 0
     const marks: { m: MonthKey; balance: number; interestYear: number }[] = []
     const series: number[] = []   // her ay sonu bakiye (Plan grafiği için)
@@ -593,8 +605,11 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       let out = (monthlyObligation(m.year, m.month) + oneTimeForMonth(m.year, m.month)) * growth
       if (i === 0) out = Math.max(0, out - currentPaidTotal)
       const income = incomeExDeposit(m.year, m.month) + extra
-      const interest = deposit > 0 ? deposit * monthlyRate : 0
-      deposit += interest
+      const yillikNet = Math.max(taban, annualNetPct - dusus * i)
+      const depFaiz = deposit > 0 ? deposit * yillikNet / 100 / 12 : 0
+      const fonGetiri = fon > 0 ? fon * fonAylik : 0
+      deposit += depFaiz; fon += fonGetiri
+      const interest = depFaiz + fonGetiri
       interestTotal += interest
       interestYear += interest
 
@@ -602,61 +617,38 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       if (net >= 0) idle += net
       else {
         let need = -net
-        const fromIdle = Math.min(idle, need)
-        idle -= fromIdle; need -= fromIdle
-        deposit -= need            // nakit bitince mevduat kırılır
+        const a = Math.min(idle, need); idle -= a; need -= a
+        const b = Math.min(fon, need); fon -= b; need -= b
+        deposit -= need            // en son mevduat kırılır
       }
-      const balance = idle + deposit
+      const balance = idle + fon + deposit
       series.push(balance)
+      rows.push({ m, out, income, faiz: interest, net: income + interest - out, cumulative: balance })
 
       if (balance <= 0) {
         marks.push({ m, balance: 0, interestYear })
-        return { months: i + 1, endMonth: m, marks, interestTotal, finalBalance: 0, series }
+        return { months: i + 1, endMonth: m, marks, interestTotal, finalBalance: 0, series, rows }
       }
       if ((i + 1) % 12 === 0) {
         marks.push({ m, balance, interestYear })
         interestYear = 0
       }
     }
-    return { months: null, endMonth: null, marks, interestTotal, finalBalance: idle + deposit, series }
-  }, [cashTry, depositTry, investTry, simWithInvest, currentMonth, currentPaidTotal, monthlyObligation, oneTimeForMonth, incomeExDeposit, simInflation, simExtra]) // eslint-disable-line
+    return { months: null, endMonth: null, marks, interestTotal, finalBalance: idle + fon + deposit, series, rows }
+  }, [cashTry, depositTry, investTry, fonTry, simWithInvest, currentMonth, currentPaidTotal, monthlyObligation, oneTimeForMonth, incomeExDeposit, simInflation, simExtra, simStopaj, simRateDrop, simFonAylik]) // eslint-disable-line
 
   // ── 12 AYLIK PROJEKSİYON ────────────────────────────────────────────────
   // Simülasyonla aynı model (aynı başlangıç parası, aynı faiz, aynı ilk ay
   // düzeltmesi): iki ekran ve "ne kadar dayanırım" aynı ayı göstersin.
 
   const projection = useMemo(() => {
-    const rows: { m: MonthKey; out: number; income: number; faiz: number; net: number; cumulative: number }[] = []
-    // İki kova: mevduat faiz işler, vadesiz/döviz işlemez. Harcama önce faiz
-    // getirmeyenden karşılanır, mevduat en son kırılır — faiz de bakiye
-    // azaldıkça kendiliğinden azalır.
-    let mevduat = depositTry
-    let bos = Math.max(0, cashTry - depositTry) + investTry
-    const aylikFaiz = netRate / 100 / 12
-    for (let i = 0; i < 12; i++) {
-      const m = monthOffset(currentMonth, i)
-      let out = monthlyObligation(m.year, m.month) + oneTimeForMonth(m.year, m.month)
-      if (i === 0) out = Math.max(0, out - currentPaidTotal)
-      // Vade sonu getirisi ayrıca gelir sayılmaz — aylık faiz zaten onu modelliyor
-      const income = incomeExDeposit(m.year, m.month)
-      const faiz = mevduat > 0 ? mevduat * aylikFaiz : 0
-      mevduat += faiz
-      const net = income + faiz - out
-      const akis = income - out
-      if (akis >= 0) bos += akis
-      else {
-        let ihtiyac = -akis
-        const a = Math.min(bos, ihtiyac); bos -= a; ihtiyac -= a
-        mevduat -= ihtiyac
-      }
-      const cumulative = bos + mevduat
-      rows.push({ m, out, income, faiz, net, cumulative })
-    }
-    return rows
-  }, [cashTry, depositTry, investTry, netRate, currentPaidTotal, incomeExDeposit, monthlyObligation, oneTimeForMonth]) // eslint-disable-line
+    const r = runSim(netRate, 0).rows.slice(0, 12)
+    // Tükenirse kalan ayları negatif bakiye olarak göstermek yerine kes
+    return r
+  }, [runSim, netRate])
 
   // Nakit hangi ay tükeniyor (yoksa null)
-  const depletionMonth = projection.find(r => r.cumulative < 0)?.m ?? null
+  const depletionMonth = projection.find(r => r.cumulative <= 0)?.m ?? null
 
   const sim = useMemo(() => runSim(netRate), [runSim, netRate])
   // Hiç yeni iş gelmezse (Bugün kartı) ve Plan'da seçilen aylık iş kârıyla
@@ -1585,7 +1577,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
 
               <div className="flex flex-col">
                 {projection.map((r, i) => {
-                  const negative = r.cumulative < 0
+                  const negative = r.cumulative <= 0
                   const tight = !negative && r.cumulative < 80000 // kendi belirlediğin min tampon
                   return (
                     <div key={`${r.m.year}-${r.m.month}`} className="flex items-center gap-2 py-1.5"
@@ -1678,6 +1670,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                   { label: 'Net yıllık faiz %', value: simRate === '' ? defaultNetRate.toFixed(1) : simRate, set: setSimRate,
                     hint: `brüt %${grossDepositRate.toFixed(1)} · stopaj %${simStopaj}` },
                   { label: 'Stopaj %', value: simStopaj, set: setSimStopaj, hint: 'banka rakamlarından doğrulandı' },
+                  { label: 'Faiz düşüşü (puan/ay)', value: simRateDrop, set: setSimRateDrop, hint: 'brüt faiz, %15 taban' },
+                  { label: 'Fon aylık getiri %', value: simFonAylik, set: setSimFonAylik, hint: `fon ${projAmt(fonTry)}` },
                   { label: 'Ortalama aylık iş geliri ₺', value: simExtra, set: setSimExtra, hint: 'yeni işlerden beklenen net kâr' },
                   { label: 'Yıllık gider artışı %', value: simInflation, set: setSimInflation, hint: 'enflasyon etkisi' },
                 ].map(f => (
