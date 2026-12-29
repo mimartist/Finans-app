@@ -107,8 +107,8 @@ export default function Onboarding({ children }: { children: React.ReactNode }) 
     if (!ccBank || !ccName) { next(); return }
     setSaving(true)
     const { error } = await supabase.from('credit_cards').insert({
-      name: ccName, bank: ccBank, credit_limit: parseFloat(ccLimit) || 0,
-      currency: 'TRY', due_day: parseInt(ccDueDay) || 1,
+      name: ccName, bank: ccBank, limit_amount: parseFloat(ccLimit) || 0,
+      due_day: parseInt(ccDueDay) || 1,
       statement_day: Math.max(1, (parseInt(ccDueDay) || 1) - 10),
       is_active: true, ...uid,
     })

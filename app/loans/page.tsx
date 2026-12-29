@@ -154,19 +154,24 @@ export default function LoansPage() {
     const dueDay = parseInt(cardForm.due_day) || 1
     const payload = {
       name: cardForm.name, bank: cardForm.bank,
-      credit_limit: parseFloat(cardForm.credit_limit) || 0,
+      limit_amount: parseFloat(cardForm.credit_limit) || 0,
       currency: cardForm.currency,
       due_day: dueDay,
       statement_day: parseInt(cardForm.statement_day) || Math.max(1, dueDay - 10),
       is_active: true,
       ...(userId ? { user_id: userId } : {}),
     }
+    // Tabloda currency kolonu olmayabilir; şema hatası verirse onsuz tekrar dene.
+    const noCur = (e: { message?: string } | null) => !!e?.message?.includes("'currency'")
+    const { currency: _cur, ...payloadNoCur } = payload
     let cardId = editCardId
     if (editCardId) {
-      const { error } = await supabase.from('credit_cards').update(payload).eq('id', editCardId)
+      let { error } = await supabase.from('credit_cards').update(payload).eq('id', editCardId)
+      if (noCur(error)) ({ error } = await supabase.from('credit_cards').update(payloadNoCur).eq('id', editCardId))
       if (error) { alert('Hata: ' + error.message); setCardSaving(false); return }
     } else {
-      const { data: newCard, error } = await supabase.from('credit_cards').insert(payload).select().single()
+      let { data: newCard, error } = await supabase.from('credit_cards').insert(payload).select().single()
+      if (noCur(error)) ({ data: newCard, error } = await supabase.from('credit_cards').insert(payloadNoCur).select().single())
       if (error || !newCard) { alert('Hata: ' + (error?.message || 'Kart kaydedilemedi')); setCardSaving(false); return }
       cardId = newCard.id
     }

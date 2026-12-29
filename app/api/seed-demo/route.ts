@@ -46,10 +46,10 @@ export async function POST(req: Request) {
       { name: 'Birikim', bank: 'Ziraat Bankası', type: 'vadeli', currency: 'TRY', balance: 120000, is_active: true, ...uid },
     ]))
 
-    // ── 2. KREDİ KARTLARI (uygulamanın kullandığı kolonlar: credit_limit, due_day, statement_day) ──
+    // ── 2. KREDİ KARTLARI (uygulamanın kullandığı kolonlar: limit_amount, due_day, statement_day) ──
     await run('kartlar', supabase.from('credit_cards').insert([
-      { name: 'Bonus', bank: 'Garanti BBVA', credit_limit: 50000, currency: 'TRY', statement_day: 20, due_day: 8, is_active: true, ...uid },
-      { name: 'World', bank: 'Yapı Kredi', credit_limit: 30000, currency: 'TRY', statement_day: 15, due_day: 3, is_active: true, ...uid },
+      { name: 'Bonus', bank: 'Garanti BBVA', limit_amount: 50000, statement_day: 20, due_day: 8, is_active: true, ...uid },
+      { name: 'World', bank: 'Yapı Kredi', limit_amount: 30000, statement_day: 15, due_day: 3, is_active: true, ...uid },
     ]))
 
     // ── 3. KREDİLER ──────────────────────────────────────────
