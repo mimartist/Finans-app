@@ -100,7 +100,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   // Tek seferlik giderlere yapılmış ödemeler — firmalara kalan borcu bulmak için
   // Yatırımların tek tek güncel değeri (Para görünümü)
   const [investList, setInvestList] = useState<{ id: number; name: string; symbol?: string; type: string; value: number; cost: number }[]>([])
-  const [planGelir, setPlanGelir] = useState(0)          // Plan: aylık iş kârı varsayımı
+  const [planGelir, setPlanGelir] = useState(0)
+  const [projeler, setProjeler] = useState<{ id: number; name: string; client?: string }[]>([])          // Plan: aylık iş kârı varsayımı
   const [doneKeys, setDoneKeys] = useState<Set<string>>(new Set())  // "Geldi" animasyonu
   const [oneTimePays, setOneTimePays] = useState<{ expense_id: number; amount: number }[]>([])
   const [kriptoTry, setKriptoTry] = useState(0)
@@ -128,7 +129,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       setAllAlacak([]); setRates(MOCK_RATES); setInvestTotalTry(85000); setHisseTry(52000); setFonTry(33000); setKriptoTry(22000)
       return { accs: MOCK_ACCOUNTS, lnsList: MOCK_LOANS, recList: MOCK_RECURRING }
     }
-    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs, cpRes] = await Promise.all([
+    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs, cpRes, prjRes] = await Promise.all([
       supabase.from('accounts').select('*').eq('is_active', true),
       supabase.from('loans').select('*').eq('is_active', true),
       supabase.from('recurring_expenses').select('*').eq('is_active', true).order('payment_day'),
@@ -141,12 +142,14 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       // Gerçekleşen tahsilatlar — beklenen gelirden ayrı gösterilir
       supabase.from('debt_transactions').select('*, debt_records(person_name, description)').eq('type', 'tahsilat'),
       supabase.from('checkpoints').select('*').order('check_date'),
+      supabase.from('projects').select('id, name, client'),
     ])
     const ratesData = rt?.[0] || null
     setAccounts(acc || []); setLoans(lns || []); setRecurring(rec || []); setAllAlacak(recAlacak || []); setRates(ratesData); setCreditCards(crds || [])
     setTahsilatlar(tahs?.data || [])
     // Tablo henüz kurulmadıysa hata döner; kart gizli kalır
     const cps = cpRes?.data
+    setProjeler((prjRes?.data || []) as any)
     setCheckpoints((cps || []).map((c: any) => ({ ...c, target_amount: Number(c.target_amount) || 0, actual_amount: c.actual_amount == null ? null : Number(c.actual_amount) })))
     const oneTimeIds = (rec || []).filter((r: any) => r.expense_type === 'one_time').map((r: any) => r.id)
     if (oneTimeIds.length > 0) {
@@ -404,7 +407,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
         const kalan = r.amount - odenen
         const vade = new Date(r.expense_date!); vade.setHours(0, 0, 0, 0)
         const fark = Math.round((vade.getTime() - bugun.getTime()) / 86400000)
-        return { id: r.id, name: r.name, currency: r.currency, kalan, odenen, date: r.expense_date!, fark }
+        return { id: r.id, name: r.name, currency: r.currency, kalan, odenen, date: r.expense_date!, fark, projectId: (r as any).project_id as number | null }
       })
       .filter(o => o.kalan > 0.01)
       .sort((a, b) => a.date.localeCompare(b.date))
@@ -433,7 +436,29 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
     })
   }, [allAlacak, tahsilatlar]) // eslint-disable-line
   const allInvestTry = hisseTry + fonTry + kriptoTry
-  const totalAssetsTry = cashTry + (allInvestTry > 0 ? allInvestTry : investTotalTry) + alacakTry
+  // Bir işe (projeye) bağlı alacak ile o işin ödenecek maliyeti birlikte
+  // düşünülür: işten gelecek para, aynı işin ödemesiyle netleşir. Yoksa
+  // gelecek hakediş varlık, maliyeti ise görünmez kalır ve varlık şişer.
+  const projeOzet = (() => {
+    const ids = new Set<number>()
+    allAlacak.forEach(d => { const pid = (d as any).project_id; if (!d.is_recurring && pid) ids.add(pid) })
+    odenecekler.forEach(o => { if (o.projectId) ids.add(o.projectId) })
+    // Aynı müşterinin paketleri (İnfosec M-01…M-07) tek satırda toplanır
+    const grup = (id: number) => { const pr = projeler.find(p2 => p2.id === id); return pr?.client || pr?.name || 'İş' }
+    const gruplar = Array.from(new Set(Array.from(ids).map(grup)))
+    return gruplar.map((g, i) => {
+      const inG = (pid: number | null | undefined) => !!pid && grup(pid) === g
+      const gelecek = allAlacak.filter(d => !d.is_recurring && inG((d as any).project_id)).reduce((t, d) => t + toTry(d.amount, d.currency), 0)
+      const odenecek = odenecekler.filter(o => inG(o.projectId)).reduce((t, o) => t + toTry(o.kalan, o.currency), 0)
+      return { id: i, name: g, gelecek, odenecek, net: gelecek - odenecek }
+    })
+  })()
+  const projeAlacakTry = projeOzet.reduce((t, p2) => t + p2.gelecek, 0)
+  const projeOdenecekTry = projeOzet.reduce((t, p2) => t + p2.odenecek, 0)
+  const projeNetTry = projeAlacakTry - projeOdenecekTry
+  const digerAlacakTry = alacakTry - projeAlacakTry
+  const digerOdenecekTry = odenecekTry - projeOdenecekTry
+  const totalAssetsTry = cashTry + (allInvestTry > 0 ? allInvestTry : investTotalTry) + digerAlacakTry + projeNetTry
   const tryTotal = accounts.filter(a => a.currency === 'TRY').reduce((s, a) => s + a.balance, 0)
   const eurTotal = accounts.filter(a => a.currency === 'EUR' && a.type !== 'kripto').reduce((s, a) => s + a.balance, 0)
   const usdTotal = accounts.filter(a => a.currency === 'USD').reduce((s, a) => s + a.balance, 0)
@@ -1204,9 +1229,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                     <div className="num text-[16px] font-semibold mt-0.5">{short(sabit)}</div>
                   </div>
                 </div>
-                {odenecekTry > 0 && (
+                {projeOzet.length > 0 && (
                   <div className="text-[12px] mt-2.5" style={{ color: '#c9d6e6' }}>
-                    Toplam varlığa alacaklar dahil · firmalara ödenecek {short(odenecekTry)} düşülünce {short(totalAssetsTry - odenecekTry)}
+                    İşler netleşmiş olarak dahil: {projeNetTry >= 0 ? '+' : '−'}{short(Math.abs(projeNetTry))} (gelecek − ödenecek)
+                    {digerOdenecekTry > 0 ? ` · ayrıca firmalara ${short(digerOdenecekTry)}` : ''}
                   </div>
                 )}
               </div>
@@ -1298,10 +1324,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
           const nakitList = accounts.filter(a => a.balance > 0).map(a => ({ ...a, tl: toTry(a.balance, a.currency) })).sort((x, y) => y.tl - x.tl)
           const nakit = nakitList.reduce((s2, a) => s2 + a.tl, 0)
           const yatirim = investList.reduce((s2, i) => s2 + i.value, 0) || investTry
-          const alacakList = allAlacak.filter(d => !d.is_recurring).map(d => ({ ...d, tl: toTry(d.amount, d.currency) })).sort((x, y) => y.tl - x.tl)
+          const alacakList = allAlacak.filter(d => !d.is_recurring && !(d as any).project_id).map(d => ({ ...d, tl: toTry(d.amount, d.currency) })).sort((x, y) => y.tl - x.tl)
           const alacak = alacakList.reduce((s2, d) => s2 + d.tl, 0)
           const varlik = nakit + yatirim + alacak
-          const borc = totalDebtTry + odenecekTry
+          const borc = totalDebtTry + digerOdenecekTry
           const pct = (v: number) => varlik > 0 ? `${(v / varlik * 100).toFixed(1)}%` : '0%'
           const Section = ({ title, total, color, href, children }: { title: string; total: string; color?: string; href?: string; children: React.ReactNode }) => (
             <>
@@ -1329,8 +1355,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
             <>
               <div className="mx-4 mt-3 v2-card p-5">
                 <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Net varlık</div>
-                <div className="num text-[36px] font-bold mt-0.5"><AnimatedNumber value={varlik - borc} format={n => short(n)} /></div>
-                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{short(varlik)} varlık − {short(borc)} borç</div>
+                <div className="num text-[36px] font-bold mt-0.5"><AnimatedNumber value={varlik + projeNetTry - borc} format={n => (n < 0 ? '−' : '') + short(n)} /></div>
+                <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                  {short(varlik)} varlık {projeOzet.length > 0 ? `${projeNetTry >= 0 ? '+' : '−'} ${short(Math.abs(projeNetTry))} işler ` : ''}− {short(borc)} borç
+                </div>
                 <div className="flex h-3 rounded-full overflow-hidden mt-3.5 gap-0.5">
                   <div className="v2-bar" style={{ width: pct(nakit), background: '#1e3a5f' }} />
                   <div className="v2-bar" style={{ width: pct(yatirim), background: '#0f766e' }} />
@@ -1378,9 +1406,20 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 </Section>
               )}
 
+              {projeOzet.length > 0 && (
+                <Section title="İşler" total={`${projeNetTry >= 0 ? '+' : '−'}${short(Math.abs(projeNetTry))}`} color={projeNetTry >= 0 ? '#0f5f58' : '#9a3412'} href="/projects">
+                  {projeOzet.map(p2 => (
+                    <Line key={p2.id} name={p2.name}
+                      value={`${p2.net >= 0 ? '+' : '−'}${short(Math.abs(p2.net))}`}
+                      sub={`Gelecek ${short(p2.gelecek)} · ödenecek ${short(p2.odenecek)}`}
+                      subColor={p2.net < 0 ? '#9a3412' : undefined} />
+                  ))}
+                </Section>
+              )}
+
               <Section title="Borç" total={`−${short(borc)}`} color="#9a3412" href="/loans">
                 <Line name="Krediler" value={short(totalDebtTry)} sub={loans.map(l => l.name.replace(/ (Konut|Taşıt) Kredisi$/, '')).join(', ')} />
-                {odenecekTry > 0 && <Line name="Firmalara" value={short(odenecekTry)} sub={odenecekler.map(o => o.name.replace(/^İnfosec — /, '').replace(/ kalan$/, '')).join(', ')} />}
+                {digerOdenecekTry > 0 && <Line name="Firmalara" value={short(digerOdenecekTry)} sub={odenecekler.filter(o => !o.projectId).map(o => o.name.replace(/ kalan$/, '')).join(', ')} />}
               </Section>
 
               <div className="grid grid-cols-2 gap-2 mx-4 mt-5">
