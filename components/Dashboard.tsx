@@ -1174,7 +1174,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
             })
           })
           const ayBeklenenIds = new Set(ayBeklenen.map(i => i.debtId).filter(Boolean))
-          ayBeklenen.forEach(i => todos.push({
+          // Birikmiş ayı olan düzenli alacak (Mimosso) tek satırda gösterilir;
+          // bu ayın beklenen maaşı ayrıca bir daha listelenmez
+          const birikmisIds = new Set(isCurrent ? birikmis.filter(b => b.ay > 0).map(b => b.d.id) : [])
+          ayBeklenen.filter(i => !(i.kind === 'duzenli' && i.debtId && birikmisIds.has(i.debtId))).forEach(i => todos.push({
             key: `inc_${i.id}`, sign: '+', name: i.name, sub: `${i.day ?? ''} ${MONTH_NAMES[selectedMonth.month - 1].slice(0, 3)} · ${i.kind === 'duzenli' ? 'her ay' : i.kind === 'mevduat' ? 'mevduat faizi' : 'gelecek'}`,
             amount: i.amount, currency: i.currency, day: i.day ?? 28,
             late: isCurrent && (i.day ?? 99) < now.getDate() && i.kind !== 'mevduat',
@@ -1187,10 +1190,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
             onAct: () => geldi(`al_${a.id}`, () => handleTahsilEt({ id: `al_${a.id}`, amount: a.amount, currency: a.currency, kind: 'alacak', debtId: a.id })),
             actLabel: 'Geldi', onErtele: () => setErteleModal(a),
           }))
-          if (isCurrent) birikmis.filter(b => b.gecmisAy > 0).forEach(b => todos.push({
-            key: `bir_${b.d.id}`, sign: '+', name: `${b.d.person_name} · ${b.gecmisAy} ay birikmiş`,
+          if (isCurrent) birikmis.filter(b => b.ay > 0).forEach(b => todos.push({
+            key: `bir_${b.d.id}`, sign: '+', name: b.ay > 1 ? `${b.d.person_name} · ${b.ay} ay birikmiş` : b.d.person_name,
             sub: `${b.baslangic.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}'den beri · aylık ${fmt(b.d.amount, b.d.currency)}`,
-            amount: b.gecmisAy * b.d.amount, currency: b.d.currency, day: -80, late: true,
+            amount: b.ay * b.d.amount, currency: b.d.currency, day: -80, late: true,
             onAct: () => geldi(`bir_${b.d.id}`, () => handleTahsilEt({ id: `bir_${b.d.id}`, amount: b.d.amount, currency: b.d.currency, kind: 'duzenli', debtId: b.d.id })),
             actLabel: 'Geldi (1 ay)',
           }))
