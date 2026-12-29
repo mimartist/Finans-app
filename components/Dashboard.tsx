@@ -8,6 +8,7 @@ import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp
 import NotificationBell from '@/components/NotificationBell'
 import type { Account, Loan, RecurringExpense, ExchangeRate, DebtRecord, CreditCard } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 
 type PayRecord = { id: number; amount: number; date?: string; notes?: string }
 
@@ -127,7 +128,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       setAllAlacak([]); setRates(MOCK_RATES); setInvestTotalTry(85000); setHisseTry(52000); setFonTry(33000); setKriptoTry(22000)
       return { accs: MOCK_ACCOUNTS, lnsList: MOCK_LOANS, recList: MOCK_RECURRING }
     }
-    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs] = await Promise.all([
+    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs, cpRes] = await Promise.all([
       supabase.from('accounts').select('*').eq('is_active', true),
       supabase.from('loans').select('*').eq('is_active', true),
       supabase.from('recurring_expenses').select('*').eq('is_active', true).order('payment_day'),
@@ -139,12 +140,13 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       supabase.from('investments').select('*').eq('is_active', true),
       // Gerçekleşen tahsilatlar — beklenen gelirden ayrı gösterilir
       supabase.from('debt_transactions').select('*, debt_records(person_name, description)').eq('type', 'tahsilat'),
+      supabase.from('checkpoints').select('*').order('check_date'),
     ])
     const ratesData = rt?.[0] || null
     setAccounts(acc || []); setLoans(lns || []); setRecurring(rec || []); setAllAlacak(recAlacak || []); setRates(ratesData); setCreditCards(crds || [])
     setTahsilatlar(tahs?.data || [])
     // Tablo henüz kurulmadıysa hata döner; kart gizli kalır
-    const { data: cps } = await supabase.from('checkpoints').select('*').order('check_date')
+    const cps = cpRes?.data
     setCheckpoints((cps || []).map((c: any) => ({ ...c, target_amount: Number(c.target_amount) || 0, actual_amount: c.actual_amount == null ? null : Number(c.actual_amount) })))
     const oneTimeIds = (rec || []).filter((r: any) => r.expense_type === 'one_time').map((r: any) => r.id)
     if (oneTimeIds.length > 0) {
@@ -259,17 +261,23 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
     if (isCurrentMonth) setCurrentPayments(monthItems)
 
     // Load past unpaid payments (only when viewing current month)
-    if (isCurrentMonth && !isDemo) {
+    if (isCurrentMonth && !isDemo) (async () => {
       const pastItems: PastUnpaidItem[] = []
       const spendHistory: { name: string; tutar: number }[] = []
-      for (let i = 1; i <= 6; i++) {
+      // Altı ayın sorguları aynı anda gider (önceden sırayla: 6 kat bekleme).
+      // Sayfa bunu beklemez; geçmiş liste birkaç yüz ms sonra dolar.
+      const pastResults = await Promise.all([1, 2, 3, 4, 5, 6].map(i => {
         const pm = monthOffset(m, -i)
-        const [{ data: pastPaid }, pastOvr] = await Promise.all([
+        return Promise.all([
           supabase.from('recurring_payments').select('*').eq('period_year', pm.year).eq('period_month', pm.month).eq('is_paid', true),
           // O aya özel tutarlar — bu liste de baz tutarı değil girilen tutarı
           // esas almalı, yoksa tutarı düşürülmüş bir ay hiç kapanmaz
           supabase.from('recurring_expense_overrides').select('*').eq('period_year', pm.year).eq('period_month', pm.month),
         ])
+      }))
+      for (let i = 1; i <= 6; i++) {
+        const pm = monthOffset(m, -i)
+        const [{ data: pastPaid }, pastOvr] = pastResults[i - 1]
         const pastPaidList = pastPaid || []
         const pastOvrList = pastOvr?.data || []
         const pastAmountFor = (r: any) => {
@@ -333,7 +341,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       })
       setMonthlySpend(spendHistory)
       setPastUnpaid(pastItems)
-    } else {
+    })()
+    else {
       setPastUnpaid([])
     }
   }, [])
@@ -1179,13 +1188,13 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 </div>
                 <div className="text-sm mt-2" style={{ color: '#dbe4ef' }}>
                   {simZero.endMonth ? `${monthLabel(simZero.endMonth)}'${yilEki(simZero.endMonth.year)} kadar · ` : ''}
-                  <a href="/plan" style={{ color: '#9fd8cf' }}>iş gelirse ne olur?</a>
+                  <Link href="/plan" style={{ color: '#9fd8cf' }}>iş gelirse ne olur?</Link>
                 </div>
                 <div className="grid grid-cols-3 gap-2 mt-5">
-                  <a href="/para" className="v2-hero-tile" style={{ color: '#fff', textDecoration: 'none' }}>
+                  <Link href="/para" className="v2-hero-tile" style={{ color: '#fff', textDecoration: 'none' }}>
                     <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Toplam varlık</div>
                     <div className="num text-[16px] font-semibold mt-0.5"><AnimatedNumber value={totalAssetsTry} format={short} /></div>
-                  </a>
+                  </Link>
                   <div className="v2-hero-tile">
                     <div className="text-[11px]" style={{ color: '#c9d6e6' }}>Elindeki para</div>
                     <div className="num text-[16px] font-semibold mt-0.5"><AnimatedNumber value={likit} format={short} /></div>
@@ -1300,7 +1309,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 <h2 className="text-base font-bold m-0">{title}</h2>
                 <div className="flex items-baseline gap-3">
                   <span className="num text-[15px] font-semibold" style={{ color }}>{total}</span>
-                  {href && <a href={href} className="text-[13px] font-semibold" style={{ color: '#0f5f58', textDecoration: 'none' }}>Tümü ›</a>}
+                  {href && <Link href={href} className="text-[13px] font-semibold" style={{ color: '#0f5f58', textDecoration: 'none' }}>Tümü ›</Link>}
                 </div>
               </div>
               <div className="mx-4 v2-card v2-list">{children}</div>
@@ -1375,8 +1384,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
               </Section>
 
               <div className="grid grid-cols-2 gap-2 mx-4 mt-5">
-                <a href="/recurring" className="v2-link-card">Düzenli giderler ›</a>
-                <a href="/projects" className="v2-link-card">Projeler ›</a>
+                <Link href="/recurring" className="v2-link-card">Düzenli giderler ›</Link>
+                <Link href="/projects" className="v2-link-card">Projeler ›</Link>
               </div>
             </>
           )

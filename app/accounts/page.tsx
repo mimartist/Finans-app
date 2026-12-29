@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, isDemo, localDateStr, depositGain, daysToMaturity } from '@/lib/supabase'
@@ -382,12 +383,12 @@ export default function AccountsPage() {
               </button>
             ))}
             {/* Projeler ayrı sayfa — sekme satırında dursun ki akışta kaybolmasın */}
-            <a href="/projects"
+            <Link href="/projects"
               className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-[11px] font-semibold"
               style={{ background: 'transparent', color: 'var(--muted)', textDecoration: 'none' }}>
               <IconBriefcase color="var(--muted)" size={13} />
               Projeler
-            </a>
+            </Link>
           </div>
         </div>
 
