@@ -99,6 +99,7 @@ export default function Dashboard() {
   const [selectedMonth, setSelectedMonth] = useState<MonthKey>(currentMonth)
   const [monthLoading, setMonthLoading] = useState(false)
   const [heroExpanded, setHeroExpanded] = useState(false)
+  const [showPaid, setShowPaid] = useState(false)   // tamamlanan ödemeler açık mı
   // Üç aylık nakit kontrol noktaları (checkpoints tablosu)
   const [checkpoints, setCheckpoints] = useState<{ id: number; check_date: string; target_amount: number; actual_amount: number | null; actual_date: string | null; note: string | null }[]>([])
   const [cpOpen, setCpOpen] = useState(false)
@@ -388,6 +389,8 @@ export default function Dashboard() {
       .sort((a, b) => a.date.localeCompare(b.date))
   }, [recurring, oneTimePays]) // eslint-disable-line
   const odenecekTry = odenecekler.reduce((s, o) => s + toTry(o.kalan, o.currency), 0)
+  const ayBasiSonraki = `${monthOffset(currentMonth, 1).year}-${String(monthOffset(currentMonth, 1).month).padStart(2, '0')}-01`
+  const sonrakiOdenecekler = odenecekler.filter(o => o.date >= ayBasiSonraki)
   const allInvestTry = hisseTry + fonTry + kriptoTry
   const totalAssetsTry = cashTry + (allInvestTry > 0 ? allInvestTry : investTotalTry) + alacakTry
   const tryTotal = accounts.filter(a => a.currency === 'TRY').reduce((s, a) => s + a.balance, 0)
@@ -1168,55 +1171,454 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* ===== VARLIK DAĞILIMI ===== */}
-        {(() => {
-          const assetSlices = [
-            { label: 'Nakit', value: cashTry, color: '#2b2d6e' },
-            { label: 'Hisse', value: hisseTry, color: '#4a4db0' },
-            { label: 'Kripto', value: kriptoTry, color: '#8b5cf6' },
-            { label: 'Fon', value: fonTry, color: '#6366f1' },
-            { label: 'Alacak', value: alacakTry, color: '#059669' },
-          ].filter(r => r.value > 0)
-          const total = assetSlices.reduce((s, r) => s + r.value, 0)
-          return (
-            <div className="mx-4 mt-4 glass p-4">
-              <div className="text-[11px] font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--primary)' }}>Varlık Dağılımı</div>
-              <div className="flex items-center gap-4">
-                <div style={{ width: 110, height: 110, flexShrink: 0 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie data={assetSlices} dataKey="value" cx="50%" cy="50%" innerRadius={30} outerRadius={50} paddingAngle={2} startAngle={90} endAngle={-270}>
-                        {assetSlices.map((entry, i) => <Cell key={i} fill={entry.color} />)}
-                      </Pie>
-                    </PieChart>
-                  </ResponsiveContainer>
+        {/* ===== MONTH SELECTOR ===== */}
+        <div className="mx-4 mt-4 mb-3">
+          <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
+            {monthPills.map(m => {
+              const active = sameMonth(m, selectedMonth)
+              const isCurr = sameMonth(m, currentMonth)
+              return (
+                <button key={`${m.year}-${m.month}`} onClick={() => setSelectedMonth(m)}
+                  className="flex-shrink-0 px-4 py-2.5 rounded-full text-xs font-semibold whitespace-nowrap"
+                  style={{
+                    background: active ? 'linear-gradient(135deg, #2b2d6e, #3d3f8f)' : 'transparent',
+                    color: active ? '#fff' : 'var(--text2)',
+                    border: active ? '1.5px solid transparent' : '1.5px solid var(--border2)',
+                    boxShadow: active ? '0 2px 6px rgba(43,45,110,0.2)' : 'none',
+                    transition: 'all 0.2s',
+                  }}>
+                  {MONTH_NAMES[m.month - 1].substring(0, 3)} {m.year !== currentMonth.year ? m.year : ''}{isCurr ? ' •' : ''}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* ===== MONTH SUMMARY — nested card style ===== */}
+        <div className="mx-4 mb-4" style={{
+          background: 'var(--glass-fill-soft)',
+          borderRadius: 20,
+          padding: '16px 14px',
+          border: '1.5px solid var(--border)',
+          opacity: monthLoading ? 0.5 : 1,
+          transition: 'opacity 0.2s',
+        }}>
+          {/* Header */}
+          <div className="flex items-center justify-between mb-3 px-1">
+            <span className="text-xs font-bold" style={{ color: 'var(--text)' }}>{isPast ? monthLabel(selectedMonth) : isFuture ? monthLabel(selectedMonth) : 'Bu Ay'}</span>
+            <span className="text-[10px] font-medium" style={{ color: 'var(--muted)' }}>{paidPayments.length}/{payments.length} ödeme</span>
+          </div>
+
+          {/* Inner nested cards — Toplam / Ödenen */}
+          <div className="flex gap-2.5 mb-2.5">
+            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
+              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>Toplam</div>
+              <div className="mono text-lg font-extrabold mt-1" style={{ color: 'var(--text)', letterSpacing: '-0.03em' }}>{fmt(totalObligation)}</div>
+            </div>
+            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
+              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#30a46c' }}>Ödenen</div>
+              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}>{fmt(paidTotal)}</div>
+            </div>
+          </div>
+
+          {/* Giren para ve ayın net durumu */}
+          <div className="flex gap-2.5 mb-2.5">
+            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
+              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#30a46c' }}>Giren</div>
+              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}>{fmt(ayGelir)}</div>
+              {ayTahsilat > 0 && (
+                <div className="text-[9px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                  {fmt(ayTahsilat)} tahsil edildi
                 </div>
-                <div className="flex flex-col gap-2 flex-1">
-                  {assetSlices.map(r => {
-                    const pct = total > 0 ? Math.round((r.value / total) * 100) : 0
-                    return (
-                      <div key={r.label}>
-                        <div className="flex items-center justify-between mb-0.5">
-                          <div className="flex items-center gap-1.5">
-                            <div className="w-2 h-2 rounded-full" style={{ background: r.color }} />
-                            <span className="text-[11px]" style={{ color: 'var(--muted)' }}>{r.label}</span>
+              )}
+            </div>
+            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
+              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: ayNet >= 0 ? '#30a46c' : '#e5484d' }}>Ay Net</div>
+              <div className="mono text-lg font-extrabold mt-1" style={{ color: ayNet >= 0 ? '#30a46c' : '#e5484d', letterSpacing: '-0.03em' }}>
+                {ayNet >= 0 ? '+' : ''}{fmt(ayNet)}
+              </div>
+              <div className="text-[9px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                {ayNet >= 0 ? 'kasa artıda' : 'kasadan çıkıyor'}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom row — Kalan + progress */}
+          <div style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '12px 16px', boxShadow: 'var(--shadow-xs)' }}>
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#e5484d' }}>Kalan</div>
+                <div className="mono text-sm font-extrabold amt-red" style={{ letterSpacing: '-0.03em' }}>{fmt(remainingTotal)}</div>
+              </div>
+              <div className="text-right">
+                <div className="mono text-xl font-extrabold" style={{ color: 'var(--primary)', letterSpacing: '-0.03em' }}>%{paidPct}</div>
+                <div className="text-[9px]" style={{ color: 'var(--muted)' }}>tamamlandı</div>
+              </div>
+            </div>
+            <div className="progress-wrap">
+              <div className="progress-bar" style={{ width: `${paidPct}%`, background: 'linear-gradient(90deg, #2b2d6e, #4a4db0)' }} />
+            </div>
+          </div>
+        </div>
+
+        {/* ===== BEKLEYEN ALACAKLAR (vadesi geçmiş / yaklaşan) ===== */}
+        {isCurrent && alacakAlerts.length > 0 && (
+          <div className="mx-4 mb-3 mt-1">
+            <div className="flex items-center gap-2 mb-2.5 px-1">
+              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #30a46c, #6366f1)' }} />
+              <span className="text-xs font-bold px-2" style={{ color: '#30a46c', whiteSpace: 'nowrap' }}>Bekleyen Alacaklar</span>
+              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #6366f1, #30a46c)' }} />
+            </div>
+            <div className="tx-list">
+              {alacakAlerts.map(a => (
+                <div key={a.id} className="tx-item"
+                  style={{ borderLeft: `3px solid ${a.gecikti ? '#dc2626' : '#30a46c'}` }}>
+                  <div className="tx-icon">
+                    {getCatIcon('alacak', { color: a.gecikti ? '#dc2626' : '#30a46c', size: 20 })}
+                  </div>
+                  <div className="tx-info">
+                    <div className="tx-name">{a.person_name}</div>
+                    <div className="tx-detail" style={{ color: a.gecikti ? '#dc2626' : '#30a46c' }}>
+                      {a.gecikti ? `${a.gunFarki} gün gecikti` : daysUntilLabel(a.gunFarki)}
+                      {a.description ? ` · ${a.description}` : ''}
+                    </div>
+                  </div>
+                  <div className="tx-amount">
+                    <div className="tx-value" style={{ color: a.gecikti ? '#dc2626' : '#30a46c' }}>
+                      {fmt(a.amount, a.currency)}
+                    </div>
+                    <div className="flex gap-1 justify-end mt-0.5">
+                      <button onClick={() => setErteleModal(a)}
+                        className="tx-badge" style={{ background: 'rgba(229,160,0,0.12)', color: '#e5a000', border: 'none', cursor: 'pointer' }}>
+                        Ertele
+                      </button>
+                      <a href="/debts" className="tx-badge"
+                        style={{ background: 'rgba(48,164,108,0.12)', color: '#30a46c', textDecoration: 'none' }}>
+                        Tahsil
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="mx-1 mt-3" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
+          </div>
+        )}
+
+        {/* ===== FİRMALARA ÖDENECEKLER (tek seferlik, vadesi bu aydan sonra) ===== */}
+        {/* Bu ayın kalemleri zaten "Bekleyen Ödemeler"de; burada yalnızca sonraki aylar */}
+        {isCurrent && sonrakiOdenecekler.length > 0 && (
+          <div className="mx-4 mb-3 mt-1">
+            <div className="flex items-center gap-2 mb-2.5 px-1">
+              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #dc2626, #6366f1)' }} />
+              <span className="text-xs font-bold px-2" style={{ color: '#dc2626', whiteSpace: 'nowrap' }}>
+                Sonraki aylarda firmalara · {fmt(sonrakiOdenecekler.reduce((t, o) => t + toTry(o.kalan, o.currency), 0))}
+              </span>
+              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #6366f1, #dc2626)' }} />
+            </div>
+            <div className="tx-list">
+              {sonrakiOdenecekler.map(o => {
+                const gecti = o.fark < 0
+                const renk = gecti ? '#dc2626' : o.fark <= 7 ? '#e5a000' : 'var(--text-secondary)'
+                return (
+                  <div key={o.id} className="tx-item" style={{ borderLeft: `3px solid ${gecti ? '#dc2626' : o.fark <= 7 ? '#e5a000' : '#94a3b8'}` }}>
+                    <div className="tx-icon">{getCatIcon('tamir_tadilat', { color: renk, size: 20 })}</div>
+                    <div className="tx-info">
+                      <div className="tx-name">{o.name.replace(/^İnfosec — /, '')}</div>
+                      <div className="tx-detail" style={{ color: renk }}>
+                        {new Date(o.date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })}
+                        {' · '}{gecti ? `${-o.fark} gün gecikti` : o.fark === 0 ? 'bugün' : `${o.fark} gün kaldı`}
+                        {o.odenen > 0 ? ` · ${fmt(o.odenen, o.currency)} ödendi` : ''}
+                      </div>
+                    </div>
+                    <div className="tx-amount">
+                      <div className="tx-value" style={{ color: '#dc2626' }}>{fmt(o.kalan, o.currency)}</div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="mx-1 mt-3" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
+          </div>
+        )}
+
+        {/* ===== PAYMENT LIST ===== */}
+        <div style={{ opacity: monthLoading ? 0.5 : 1 }}>
+          {/* Past Unpaid Payments (only shown for current month) */}
+          {isCurrent && pastUnpaid.length > 0 && (
+            <>
+              <div className="mx-4 mb-3 mt-1">
+                <div className="flex items-center gap-2 mb-2.5 px-1">
+                  <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #dc2626, #f59e0b)' }} />
+                  <span className="text-xs font-bold px-2" style={{ color: '#dc2626', whiteSpace: 'nowrap' }}>Geçmiş Ödenmemiş</span>
+                  <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #f59e0b, #dc2626)' }} />
+                </div>
+                <div className="tx-list">
+                  {(() => {
+                    const grouped: Record<string, PastUnpaidItem[]> = {}
+                    pastUnpaid.forEach(item => {
+                      if (!grouped[item.monthLabel]) grouped[item.monthLabel] = []
+                      grouped[item.monthLabel].push(item)
+                    })
+                    return Object.entries(grouped).map(([label, items]) => (
+                      <div key={label} className="mb-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide px-2 py-1 mb-1" style={{ color: '#e5a000' }}>
+                          {label}
+                        </div>
+                        {items.map(p => (
+                          <div key={p.id} className="tx-item" style={{ opacity: 0.85, borderLeft: '3px solid #dc2626' }}>
+                            <div className="tx-icon">
+                              {getCatIcon(p.type, { color: '#dc2626', size: 20 })}
+                            </div>
+                            <div className="tx-info">
+                              <div className="tx-name">{p.name}</div>
+                              <div className="tx-detail" style={{ color: '#dc2626' }}>
+                                Ödenmedi · {p.monthLabel}
+                              </div>
+                            </div>
+                            <div className="tx-amount">
+                              <div className="tx-value" style={{ color: '#dc2626' }}>{fmt(p.amount, p.currency)}</div>
+                              <button onClick={() => { setPayModal(p); setPayAmount(String(Math.max(0, p.amount - p.paidAmount))); setPayAccountId(defaultAccountId()); setPayMethod('hesap'); setPayCardId(creditCards[0]?.id || null) }}
+                                className="tx-badge" style={{ background: 'rgba(229,160,0,0.12)', color: '#e5a000', border: 'none', cursor: 'pointer' }}>
+                                Öde
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="mono text-[11px] font-bold" style={{ color: r.color }}>{fmt(r.value)}</span>
-                            <span className="text-[9px] px-1 py-0.5 rounded-full" style={{ background: 'var(--glass-fill-soft)', color: 'var(--muted)' }}>%{pct}</span>
+                        ))}
+                      </div>
+                    ))
+                  })()}
+                </div>
+              </div>
+              <div className="mx-4 mb-3" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
+            </>
+          )}
+
+          {unpaidPayments.length > 0 && (
+            <>
+              <div className="flex items-center justify-between mx-5 mb-3">
+                <span className="text-xs font-bold">{isFuture ? 'Planlanan' : isPast ? 'Ödenmemiş' : 'Bekleyen Ödemeler'}</span>
+                {overduePayments.length > 0 && <span className="badge badge-amber">{overduePayments.length} geçmiş</span>}
+              </div>
+              <div className="tx-list mx-4 mb-4">{unpaidPayments.map(renderPaymentItem)}</div>
+            </>
+          )}
+          {unpaidPayments.length === 0 && (
+            <div className="mx-4 mb-4 glass p-6 text-center">
+              <IconCheck color="#30a46c" size={28} strokeWidth={2.5} />
+              <div className="text-sm font-semibold mt-2" style={{ color: '#30a46c' }}>Tüm ödemeler tamamlandı</div>
+            </div>
+          )}
+          {paidPayments.length > 0 && (
+            <>
+              <button onClick={() => setShowPaid(v => !v)}
+                className="flex items-center justify-between mx-5 mb-3 w-[calc(100%-2.5rem)]" style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+                <span className="text-xs font-bold" style={{ color: '#30a46c' }}>Tamamlanan · {paidPayments.length} ödeme</span>
+                <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>{showPaid ? 'Gizle ↑' : 'Göster ↓'}</span>
+              </button>
+              {showPaid && <div className="tx-list mx-4 mb-4">{paidPayments.map(renderPaymentItem)}</div>}
+            </>
+          )}
+
+          {/* ===== BU AYIN GELİRLERİ ===== */}
+          {(() => {
+            // Seçili ayda GERÇEKLEŞEN tahsilatlar. Beklenen gelirden ayrı tutulur:
+            // bu para hesaba girdi, projeksiyona gelir olarak eklenmez.
+            const gelenler = tahsilatlar.filter(t => {
+              if (!t.transaction_date) return false
+              const d = new Date(t.transaction_date)
+              return d.getFullYear() === selectedMonth.year && d.getMonth() + 1 === selectedMonth.month
+            })
+            const totalGelen = gelenler.reduce((s, t) => s + toTry(t.amount || 0, t.currency || 'TRY'), 0)
+            // Bu ay zaten tahsil edilmiş bir alacağı tekrar "beklenen" diye gösterme
+            const bekleyen = ayBeklenen
+            if (bekleyen.length === 0 && gelenler.length === 0) return null
+            const totalIncome = ayGelir
+            const monthOut = totalObligation
+            const net = ayNet
+            const kindLabel = { duzenli: 'Düzenli', mevduat: 'Mevduat faizi', alacak: 'Alacak' }
+            return (
+              <>
+                {/* Gider/gelir ayrımı */}
+                <div className="mx-4 mb-3 mt-1" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
+                <div className="flex items-center justify-between mx-5 mb-3">
+                  <span className="text-xs font-bold" style={{ color: '#30a46c' }}>Gelirler</span>
+                  <span className="mono text-[11px] font-bold" style={{ color: '#30a46c' }}>+{fmt(totalIncome)}</span>
+                </div>
+                {/* Gerçekleşen tahsilatlar — hesaba fiilen giren para */}
+                {gelenler.length > 0 && (
+                  <>
+                    <div className="flex items-center justify-between mx-5 mb-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
+                        Tahsil edildi
+                      </span>
+                      <span className="mono text-[10px] font-bold" style={{ color: '#30a46c' }}>+{fmt(totalGelen)}</span>
+                    </div>
+                    <div className="tx-list mx-4 mb-3">
+                      {gelenler.map(t => (
+                        <div key={`th_${t.id}`} className="tx-item">
+                          <div className="tx-icon" style={{ background: 'rgba(48,164,108,0.08)' }}>
+                            <IconCheck color="#30a46c" size={18} strokeWidth={2.5} />
+                          </div>
+                          <div className="tx-info">
+                            <div className="tx-name">
+                              {t.debt_records?.person_name || 'Tahsilat'}
+                              {t.debt_records?.description ? ` · ${t.debt_records.description}` : ''}
+                            </div>
+                            <div className="tx-detail" style={{ color: '#30a46c' }}>
+                              Tahsil edildi · {new Date(t.transaction_date).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' })}
+                              {t.notes ? ` · ${t.notes}` : ''}
+                            </div>
+                          </div>
+                          <div className="tx-amount">
+                            <div className="tx-value" style={{ color: '#30a46c' }}>+{fmt(t.amount, t.currency || 'TRY')}</div>
+                            {(t.currency || 'TRY') !== 'TRY' && (
+                              <div className="mono text-[10px]" style={{ color: 'var(--muted)' }}>{fmt(toTry(t.amount, t.currency))}</div>
+                            )}
                           </div>
                         </div>
-                        <div className="rounded-full overflow-hidden" style={{ height: 3, background: 'var(--glass-fill-soft)' }}>
-                          <div className="h-full rounded-full" style={{ width: `${pct}%`, background: r.color }} />
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                {bekleyen.length > 0 && (
+                  <div className="flex items-center justify-between mx-5 mb-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
+                      Beklenen
+                    </span>
+                  </div>
+                )}
+                <div className="tx-list mx-4 mb-3">
+                  {bekleyen.map(inc => (
+                    <div key={inc.id} className="tx-item">
+                      <div className="tx-icon" style={{ background: 'rgba(48,164,108,0.08)' }}>
+                        <IconTrendUp color="#30a46c" size={18} strokeWidth={2.2} />
+                      </div>
+                      <div className="tx-info">
+                        <div className="tx-name">{inc.name}</div>
+                        <div className="tx-detail" style={{ color: 'var(--muted)' }}>
+                          {kindLabel[inc.kind]}{inc.day ? ` · ${inc.day} ${selMonthShort}` : ''}
                         </div>
                       </div>
-                    )
-                  })}
+                      <div className="tx-amount">
+                        <div className="tx-value" style={{ color: '#30a46c' }}>+{fmt(inc.amount, inc.currency)}</div>
+                        {inc.currency !== 'TRY' && (
+                          <div className="mono text-[10px]" style={{ color: 'var(--muted)' }}>{fmt(toTry(inc.amount, inc.currency))}</div>
+                        )}
+                        {inc.debtId && (
+                          <button onClick={() => handleTahsilEt(inc)} disabled={tahsilEden === inc.id}
+                            className="tx-badge mt-0.5"
+                            style={{ background: 'rgba(48,164,108,0.12)', color: '#30a46c', border: 'none', cursor: 'pointer' }}>
+                            {tahsilEden === inc.id ? '...' : 'Tahsil edildi'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
+
+                {/* Ayın net durumu */}
+                <div className="mx-4 mb-4 px-4 py-3 rounded-2xl flex items-center justify-between"
+                  style={{ background: net >= 0 ? 'rgba(48,164,108,0.06)' : 'rgba(229,72,77,0.05)' }}>
+                  <div>
+                    <div className="text-[11px] font-bold">{monthLabel(selectedMonth)} Net</div>
+                    <div className="text-[10px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                      {fmt(totalIncome)} gelir − {fmt(monthOut)} gider
+                    </div>
+                  </div>
+                  <div className="mono text-base font-extrabold" style={{ color: net >= 0 ? '#30a46c' : '#e5484d' }}>
+                    {net >= 0 ? '+' : ''}{fmt(net)}
+                  </div>
+                </div>
+              </>
+            )
+          })()}
+        </div>
+
+        {/* ===== KONTROL NOKTALARI (3 aylık nakit hedefleri) ===== */}
+        {isCurrent && checkpoints.length > 0 && (() => {
+          const likit = cashTry + (allInvestTry > 0 ? allInvestTry : investTotalTry)
+          const bugunStr = new Date().toISOString().slice(0, 10)
+          const siradaki = checkpoints.find(c => c.check_date >= bugunStr)
+          const gunKaldi = siradaki ? Math.ceil((new Date(siradaki.check_date).getTime() - Date.now()) / 86400000) : 0
+          const ayLabel = (d: string) => new Date(d).toLocaleDateString('tr-TR', { month: 'short', year: 'numeric' })
+          const kaydet = async (id: number) => {
+            await supabase.from('checkpoints').update({ actual_amount: Math.round(likit), actual_date: bugunStr }).eq('id', id)
+            setCheckpoints(cs => cs.map(c => c.id === id ? { ...c, actual_amount: Math.round(likit), actual_date: bugunStr } : c))
+          }
+          const durum = (deger: number, hedef: number) => deger >= hedef ? { renk: '#30a46c', yazi: 'Hedefin üstünde' } : { renk: '#dc2626', yazi: 'Hedefin altında' }
+          return (
+            <div className="mx-4 mb-3 mt-1">
+              <div className="flex items-center gap-2 mb-2.5 px-1">
+                <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #6366f1, #30a46c)' }} />
+                <span className="text-xs font-bold px-2" style={{ color: '#6366f1', whiteSpace: 'nowrap' }}>Kontrol Noktaları</span>
+                <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #30a46c, #6366f1)' }} />
+              </div>
+              <div className="card p-4" style={{ cursor: 'pointer' }} onClick={() => setCpOpen(o => !o)}>
+                {siradaki ? (() => {
+                  const d = durum(likit, siradaki.target_amount)
+                  return (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <div className="text-[12px] font-semibold">Sıradaki: {ayLabel(siradaki.check_date)}</div>
+                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{gunKaldi} gün kaldı</div>
+                      </div>
+                      <div className="flex items-end justify-between mt-2">
+                        <div>
+                          <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>Şu an likit (nakit + fon + hisse)</div>
+                          <div className="mono text-lg font-extrabold">{fmt(likit)}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>Hedef (en az)</div>
+                          <div className="mono text-sm font-bold">{fmt(siradaki.target_amount)}</div>
+                        </div>
+                      </div>
+                      <div className="text-[11px] font-semibold mt-1.5" style={{ color: d.renk }}>
+                        {d.yazi} · {likit >= siradaki.target_amount ? '+' : '−'}{fmt(Math.abs(likit - siradaki.target_amount))}
+                      </div>
+                      {siradaki.note && <div className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>{siradaki.note}</div>}
+                    </>
+                  )
+                })() : <div className="text-[12px]">Tüm kontrol noktaları geçti.</div>}
+                <div className="text-[10px] mt-2" style={{ color: 'var(--text-secondary)' }}>{cpOpen ? 'Gizle ↑' : 'Tüm takvim ↓'}</div>
+                {cpOpen && (
+                  <div className="mt-2" onClick={e => e.stopPropagation()}>
+                    {checkpoints.map(c => {
+                      const gecti = c.check_date < bugunStr
+                      const d = c.actual_amount != null ? durum(c.actual_amount, c.target_amount) : null
+                      return (
+                        <div key={c.id} className="flex items-center justify-between py-2" style={{ borderTop: '1px solid var(--border)' }}>
+                          <div>
+                            <div className="text-[12px] font-semibold">{ayLabel(c.check_date)}</div>
+                            {c.note && <div className="text-[10px]" style={{ color: 'var(--text-secondary)', maxWidth: 190 }}>{c.note}</div>}
+                          </div>
+                          <div className="text-right">
+                            <div className="mono text-[12px]">hedef {fmt(c.target_amount)}</div>
+                            {c.actual_amount != null ? (
+                              <div className="mono text-[11px] font-bold" style={{ color: d!.renk }}>gerçek {fmt(c.actual_amount)}</div>
+                            ) : gecti ? (
+                              <button onClick={() => kaydet(c.id)} className="tx-badge mt-0.5"
+                                style={{ background: 'rgba(99,102,241,0.12)', color: '#6366f1', border: 'none', cursor: 'pointer' }}>
+                                Bugünkü değeri kaydet
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )
         })()}
+
+        {/* ===== ANALİZ (özet ve tahminler) ===== */}
+        <div className="flex items-center gap-2 mx-5 mt-6 mb-1">
+          <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>Analiz</span>
+          <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+        </div>
 
         {/* ===== YÜKÜMLÜLÜK ===== */}
         <div className="mx-4 mt-3 glass p-4">
@@ -1248,21 +1650,6 @@ export default function Dashboard() {
               </div>
             </div>
           </div>
-        </div>
-
-        {/* ===== CHART ===== */}
-        <div className="mx-4 mt-4 glass p-4">
-          <div className="text-xs font-bold mb-2" style={{ color: 'var(--text)' }}>Aylık Gider Trendi</div>
-          <ResponsiveContainer width="100%" height={120}>
-            <BarChart data={chartData} barSize={20}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#8790a5' }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 9, fill: '#8790a5' }} axisLine={false} tickLine={false} width={40} tickFormatter={(v: number) => v >= 1000 ? `${(v/1000).toFixed(0)}k` : String(v)} />
-              <Tooltip formatter={(v: number) => [fmt(v), 'Tutar']} contentStyle={{ borderRadius: 12, border: '1px solid var(--border)', fontSize: 12 }} />
-              <Bar dataKey="tutar" fill="url(#navyGrad)" radius={[4, 4, 0, 0]} />
-              <defs><linearGradient id="navyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#2b2d6e" /><stop offset="100%" stopColor="#4a4db0" /></linearGradient></defs>
-            </BarChart>
-          </ResponsiveContainer>
         </div>
 
         {/* ===== 12 AYLIK PROJEKSİYON (açılır) ===== */}
@@ -1478,445 +1865,19 @@ export default function Dashboard() {
           )}
         </div>
 
-        {/* ===== MONTH SELECTOR ===== */}
-        <div className="mx-4 mt-4 mb-3">
-          <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
-            {monthPills.map(m => {
-              const active = sameMonth(m, selectedMonth)
-              const isCurr = sameMonth(m, currentMonth)
-              return (
-                <button key={`${m.year}-${m.month}`} onClick={() => setSelectedMonth(m)}
-                  className="flex-shrink-0 px-4 py-2.5 rounded-full text-xs font-semibold whitespace-nowrap"
-                  style={{
-                    background: active ? 'linear-gradient(135deg, #2b2d6e, #3d3f8f)' : 'transparent',
-                    color: active ? '#fff' : 'var(--text2)',
-                    border: active ? '1.5px solid transparent' : '1.5px solid var(--border2)',
-                    boxShadow: active ? '0 2px 6px rgba(43,45,110,0.2)' : 'none',
-                    transition: 'all 0.2s',
-                  }}>
-                  {MONTH_NAMES[m.month - 1].substring(0, 3)} {m.year !== currentMonth.year ? m.year : ''}{isCurr ? ' •' : ''}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* ===== MONTH SUMMARY — nested card style ===== */}
-        <div className="mx-4 mb-4" style={{
-          background: 'var(--glass-fill-soft)',
-          borderRadius: 20,
-          padding: '16px 14px',
-          border: '1.5px solid var(--border)',
-          opacity: monthLoading ? 0.5 : 1,
-          transition: 'opacity 0.2s',
-        }}>
-          {/* Header */}
-          <div className="flex items-center justify-between mb-3 px-1">
-            <span className="text-xs font-bold" style={{ color: 'var(--text)' }}>{isPast ? monthLabel(selectedMonth) : isFuture ? monthLabel(selectedMonth) : 'Bu Ay'}</span>
-            <span className="text-[10px] font-medium" style={{ color: 'var(--muted)' }}>{paidPayments.length}/{payments.length} ödeme</span>
-          </div>
-
-          {/* Inner nested cards — Toplam / Ödenen */}
-          <div className="flex gap-2.5 mb-2.5">
-            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
-              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>Toplam</div>
-              <div className="mono text-lg font-extrabold mt-1" style={{ color: 'var(--text)', letterSpacing: '-0.03em' }}>{fmt(totalObligation)}</div>
-            </div>
-            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
-              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#30a46c' }}>Ödenen</div>
-              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}>{fmt(paidTotal)}</div>
-            </div>
-          </div>
-
-          {/* Giren para ve ayın net durumu */}
-          <div className="flex gap-2.5 mb-2.5">
-            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
-              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#30a46c' }}>Giren</div>
-              <div className="mono text-lg font-extrabold mt-1 amt-green" style={{ letterSpacing: '-0.03em' }}>{fmt(ayGelir)}</div>
-              {ayTahsilat > 0 && (
-                <div className="text-[9px] mt-0.5" style={{ color: 'var(--muted)' }}>
-                  {fmt(ayTahsilat)} tahsil edildi
-                </div>
-              )}
-            </div>
-            <div className="flex-1" style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '14px 16px', boxShadow: 'var(--shadow-xs)' }}>
-              <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: ayNet >= 0 ? '#30a46c' : '#e5484d' }}>Ay Net</div>
-              <div className="mono text-lg font-extrabold mt-1" style={{ color: ayNet >= 0 ? '#30a46c' : '#e5484d', letterSpacing: '-0.03em' }}>
-                {ayNet >= 0 ? '+' : ''}{fmt(ayNet)}
-              </div>
-              <div className="text-[9px] mt-0.5" style={{ color: 'var(--muted)' }}>
-                {ayNet >= 0 ? 'kasa artıda' : 'kasadan çıkıyor'}
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom row — Kalan + progress */}
-          <div style={{ background: 'var(--glass-fill-soft)', borderRadius: 14, padding: '12px 16px', boxShadow: 'var(--shadow-xs)' }}>
-            <div className="flex items-center justify-between mb-2">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: '#e5484d' }}>Kalan</div>
-                <div className="mono text-sm font-extrabold amt-red" style={{ letterSpacing: '-0.03em' }}>{fmt(remainingTotal)}</div>
-              </div>
-              <div className="text-right">
-                <div className="mono text-xl font-extrabold" style={{ color: 'var(--primary)', letterSpacing: '-0.03em' }}>%{paidPct}</div>
-                <div className="text-[9px]" style={{ color: 'var(--muted)' }}>tamamlandı</div>
-              </div>
-            </div>
-            <div className="progress-wrap">
-              <div className="progress-bar" style={{ width: `${paidPct}%`, background: 'linear-gradient(90deg, #2b2d6e, #4a4db0)' }} />
-            </div>
-          </div>
-        </div>
-
-        {/* ===== KONTROL NOKTALARI (3 aylık nakit hedefleri) ===== */}
-        {isCurrent && checkpoints.length > 0 && (() => {
-          const likit = cashTry + (allInvestTry > 0 ? allInvestTry : investTotalTry)
-          const bugunStr = new Date().toISOString().slice(0, 10)
-          const siradaki = checkpoints.find(c => c.check_date >= bugunStr)
-          const gunKaldi = siradaki ? Math.ceil((new Date(siradaki.check_date).getTime() - Date.now()) / 86400000) : 0
-          const ayLabel = (d: string) => new Date(d).toLocaleDateString('tr-TR', { month: 'short', year: 'numeric' })
-          const kaydet = async (id: number) => {
-            await supabase.from('checkpoints').update({ actual_amount: Math.round(likit), actual_date: bugunStr }).eq('id', id)
-            setCheckpoints(cs => cs.map(c => c.id === id ? { ...c, actual_amount: Math.round(likit), actual_date: bugunStr } : c))
-          }
-          const durum = (deger: number, hedef: number) => deger >= hedef ? { renk: '#30a46c', yazi: 'Hedefin üstünde' } : { renk: '#dc2626', yazi: 'Hedefin altında' }
-          return (
-            <div className="mx-4 mb-3 mt-1">
-              <div className="flex items-center gap-2 mb-2.5 px-1">
-                <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #6366f1, #30a46c)' }} />
-                <span className="text-xs font-bold px-2" style={{ color: '#6366f1', whiteSpace: 'nowrap' }}>Kontrol Noktaları</span>
-                <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #30a46c, #6366f1)' }} />
-              </div>
-              <div className="card p-4" style={{ cursor: 'pointer' }} onClick={() => setCpOpen(o => !o)}>
-                {siradaki ? (() => {
-                  const d = durum(likit, siradaki.target_amount)
-                  return (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <div className="text-[12px] font-semibold">Sıradaki: {ayLabel(siradaki.check_date)}</div>
-                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{gunKaldi} gün kaldı</div>
-                      </div>
-                      <div className="flex items-end justify-between mt-2">
-                        <div>
-                          <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>Şu an likit (nakit + fon + hisse)</div>
-                          <div className="mono text-lg font-extrabold">{fmt(likit)}</div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>Hedef (en az)</div>
-                          <div className="mono text-sm font-bold">{fmt(siradaki.target_amount)}</div>
-                        </div>
-                      </div>
-                      <div className="text-[11px] font-semibold mt-1.5" style={{ color: d.renk }}>
-                        {d.yazi} · {likit >= siradaki.target_amount ? '+' : '−'}{fmt(Math.abs(likit - siradaki.target_amount))}
-                      </div>
-                      {siradaki.note && <div className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>{siradaki.note}</div>}
-                    </>
-                  )
-                })() : <div className="text-[12px]">Tüm kontrol noktaları geçti.</div>}
-                <div className="text-[10px] mt-2" style={{ color: 'var(--text-secondary)' }}>{cpOpen ? 'Gizle ↑' : 'Tüm takvim ↓'}</div>
-                {cpOpen && (
-                  <div className="mt-2" onClick={e => e.stopPropagation()}>
-                    {checkpoints.map(c => {
-                      const gecti = c.check_date < bugunStr
-                      const d = c.actual_amount != null ? durum(c.actual_amount, c.target_amount) : null
-                      return (
-                        <div key={c.id} className="flex items-center justify-between py-2" style={{ borderTop: '1px solid var(--border)' }}>
-                          <div>
-                            <div className="text-[12px] font-semibold">{ayLabel(c.check_date)}</div>
-                            {c.note && <div className="text-[10px]" style={{ color: 'var(--text-secondary)', maxWidth: 190 }}>{c.note}</div>}
-                          </div>
-                          <div className="text-right">
-                            <div className="mono text-[12px]">hedef {fmt(c.target_amount)}</div>
-                            {c.actual_amount != null ? (
-                              <div className="mono text-[11px] font-bold" style={{ color: d!.renk }}>gerçek {fmt(c.actual_amount)}</div>
-                            ) : gecti ? (
-                              <button onClick={() => kaydet(c.id)} className="tx-badge mt-0.5"
-                                style={{ background: 'rgba(99,102,241,0.12)', color: '#6366f1', border: 'none', cursor: 'pointer' }}>
-                                Bugünkü değeri kaydet
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          )
-        })()}
-
-        {/* ===== BEKLEYEN ALACAKLAR (vadesi geçmiş / yaklaşan) ===== */}
-        {isCurrent && alacakAlerts.length > 0 && (
-          <div className="mx-4 mb-3 mt-1">
-            <div className="flex items-center gap-2 mb-2.5 px-1">
-              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #30a46c, #6366f1)' }} />
-              <span className="text-xs font-bold px-2" style={{ color: '#30a46c', whiteSpace: 'nowrap' }}>Bekleyen Alacaklar</span>
-              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #6366f1, #30a46c)' }} />
-            </div>
-            <div className="tx-list">
-              {alacakAlerts.map(a => (
-                <div key={a.id} className="tx-item"
-                  style={{ borderLeft: `3px solid ${a.gecikti ? '#dc2626' : '#30a46c'}` }}>
-                  <div className="tx-icon">
-                    {getCatIcon('alacak', { color: a.gecikti ? '#dc2626' : '#30a46c', size: 20 })}
-                  </div>
-                  <div className="tx-info">
-                    <div className="tx-name">{a.person_name}</div>
-                    <div className="tx-detail" style={{ color: a.gecikti ? '#dc2626' : '#30a46c' }}>
-                      {a.gecikti ? `${a.gunFarki} gün gecikti` : daysUntilLabel(a.gunFarki)}
-                      {a.description ? ` · ${a.description}` : ''}
-                    </div>
-                  </div>
-                  <div className="tx-amount">
-                    <div className="tx-value" style={{ color: a.gecikti ? '#dc2626' : '#30a46c' }}>
-                      {fmt(a.amount, a.currency)}
-                    </div>
-                    <div className="flex gap-1 justify-end mt-0.5">
-                      <button onClick={() => setErteleModal(a)}
-                        className="tx-badge" style={{ background: 'rgba(229,160,0,0.12)', color: '#e5a000', border: 'none', cursor: 'pointer' }}>
-                        Ertele
-                      </button>
-                      <a href="/debts" className="tx-badge"
-                        style={{ background: 'rgba(48,164,108,0.12)', color: '#30a46c', textDecoration: 'none' }}>
-                        Tahsil
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="mx-1 mt-3" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
-          </div>
-        )}
-
-        {/* ===== FİRMALARA ÖDENECEKLER (tek seferlik, vadesi bu aydan sonra) ===== */}
-        {isCurrent && odenecekler.length > 0 && (
-          <div className="mx-4 mb-3 mt-1">
-            <div className="flex items-center gap-2 mb-2.5 px-1">
-              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #dc2626, #6366f1)' }} />
-              <span className="text-xs font-bold px-2" style={{ color: '#dc2626', whiteSpace: 'nowrap' }}>
-                Firmalara Ödenecek · {fmt(odenecekTry)}
-              </span>
-              <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #6366f1, #dc2626)' }} />
-            </div>
-            <div className="tx-list">
-              {odenecekler.map(o => {
-                const gecti = o.fark < 0
-                const renk = gecti ? '#dc2626' : o.fark <= 7 ? '#e5a000' : 'var(--text-secondary)'
-                return (
-                  <div key={o.id} className="tx-item" style={{ borderLeft: `3px solid ${gecti ? '#dc2626' : o.fark <= 7 ? '#e5a000' : '#94a3b8'}` }}>
-                    <div className="tx-icon">{getCatIcon('tamir_tadilat', { color: renk, size: 20 })}</div>
-                    <div className="tx-info">
-                      <div className="tx-name">{o.name.replace(/^İnfosec — /, '')}</div>
-                      <div className="tx-detail" style={{ color: renk }}>
-                        {new Date(o.date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })}
-                        {' · '}{gecti ? `${-o.fark} gün gecikti` : o.fark === 0 ? 'bugün' : `${o.fark} gün kaldı`}
-                        {o.odenen > 0 ? ` · ${fmt(o.odenen, o.currency)} ödendi` : ''}
-                      </div>
-                    </div>
-                    <div className="tx-amount">
-                      <div className="tx-value" style={{ color: '#dc2626' }}>{fmt(o.kalan, o.currency)}</div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-            <div className="mx-1 mt-3" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
-          </div>
-        )}
-
-        {/* ===== PAYMENT LIST ===== */}
-        <div style={{ opacity: monthLoading ? 0.5 : 1 }}>
-          {/* Past Unpaid Payments (only shown for current month) */}
-          {isCurrent && pastUnpaid.length > 0 && (
-            <>
-              <div className="mx-4 mb-3 mt-1">
-                <div className="flex items-center gap-2 mb-2.5 px-1">
-                  <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #dc2626, #f59e0b)' }} />
-                  <span className="text-xs font-bold px-2" style={{ color: '#dc2626', whiteSpace: 'nowrap' }}>Gecmis Odenmemis</span>
-                  <div style={{ flex: 1, height: 1, background: 'linear-gradient(90deg, #f59e0b, #dc2626)' }} />
-                </div>
-                <div className="tx-list">
-                  {(() => {
-                    const grouped: Record<string, PastUnpaidItem[]> = {}
-                    pastUnpaid.forEach(item => {
-                      if (!grouped[item.monthLabel]) grouped[item.monthLabel] = []
-                      grouped[item.monthLabel].push(item)
-                    })
-                    return Object.entries(grouped).map(([label, items]) => (
-                      <div key={label} className="mb-2">
-                        <div className="text-[10px] font-semibold uppercase tracking-wide px-2 py-1 mb-1" style={{ color: '#e5a000' }}>
-                          {label}
-                        </div>
-                        {items.map(p => (
-                          <div key={p.id} className="tx-item" style={{ opacity: 0.85, borderLeft: '3px solid #dc2626' }}>
-                            <div className="tx-icon">
-                              {getCatIcon(p.type, { color: '#dc2626', size: 20 })}
-                            </div>
-                            <div className="tx-info">
-                              <div className="tx-name">{p.name}</div>
-                              <div className="tx-detail" style={{ color: '#dc2626' }}>
-                                Odenmedi · {p.monthLabel}
-                              </div>
-                            </div>
-                            <div className="tx-amount">
-                              <div className="tx-value" style={{ color: '#dc2626' }}>{fmt(p.amount, p.currency)}</div>
-                              <button onClick={() => { setPayModal(p); setPayAmount(String(Math.max(0, p.amount - p.paidAmount))); setPayAccountId(defaultAccountId()); setPayMethod('hesap'); setPayCardId(creditCards[0]?.id || null) }}
-                                className="tx-badge" style={{ background: 'rgba(229,160,0,0.12)', color: '#e5a000', border: 'none', cursor: 'pointer' }}>
-                                Öde
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ))
-                  })()}
-                </div>
-              </div>
-              <div className="mx-4 mb-3" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
-            </>
-          )}
-
-          {unpaidPayments.length > 0 && (
-            <>
-              <div className="flex items-center justify-between mx-5 mb-3">
-                <span className="text-xs font-bold">{isFuture ? 'Planlanan' : isPast ? 'Ödenmemiş' : 'Bekleyen Ödemeler'}</span>
-                {overduePayments.length > 0 && <span className="badge badge-amber">{overduePayments.length} geçmiş</span>}
-              </div>
-              <div className="tx-list mx-4 mb-4">{unpaidPayments.map(renderPaymentItem)}</div>
-            </>
-          )}
-          {unpaidPayments.length === 0 && (
-            <div className="mx-4 mb-4 glass p-6 text-center">
-              <IconCheck color="#30a46c" size={28} strokeWidth={2.5} />
-              <div className="text-sm font-semibold mt-2" style={{ color: '#30a46c' }}>Tüm ödemeler tamamlandı</div>
-            </div>
-          )}
-          {paidPayments.length > 0 && (
-            <>
-              <div className="flex items-center justify-between mx-5 mb-3">
-                <span className="text-xs font-bold" style={{ color: '#30a46c' }}>Tamamlanan</span>
-                <span className="text-[10px] font-medium" style={{ color: '#30a46c' }}>{paidPayments.length} ödeme</span>
-              </div>
-              <div className="tx-list mx-4 mb-4">{paidPayments.map(renderPaymentItem)}</div>
-            </>
-          )}
-
-          {/* ===== BU AYIN GELİRLERİ ===== */}
-          {(() => {
-            // Seçili ayda GERÇEKLEŞEN tahsilatlar. Beklenen gelirden ayrı tutulur:
-            // bu para hesaba girdi, projeksiyona gelir olarak eklenmez.
-            const gelenler = tahsilatlar.filter(t => {
-              if (!t.transaction_date) return false
-              const d = new Date(t.transaction_date)
-              return d.getFullYear() === selectedMonth.year && d.getMonth() + 1 === selectedMonth.month
-            })
-            const totalGelen = gelenler.reduce((s, t) => s + toTry(t.amount || 0, t.currency || 'TRY'), 0)
-            // Bu ay zaten tahsil edilmiş bir alacağı tekrar "beklenen" diye gösterme
-            const bekleyen = ayBeklenen
-            if (bekleyen.length === 0 && gelenler.length === 0) return null
-            const totalIncome = ayGelir
-            const monthOut = totalObligation
-            const net = ayNet
-            const kindLabel = { duzenli: 'Düzenli', mevduat: 'Mevduat faizi', alacak: 'Alacak' }
-            return (
-              <>
-                {/* Gider/gelir ayrımı */}
-                <div className="mx-4 mb-3 mt-1" style={{ height: 1, background: 'linear-gradient(90deg, transparent, var(--border), transparent)' }} />
-                <div className="flex items-center justify-between mx-5 mb-3">
-                  <span className="text-xs font-bold" style={{ color: '#30a46c' }}>Gelirler</span>
-                  <span className="mono text-[11px] font-bold" style={{ color: '#30a46c' }}>+{fmt(totalIncome)}</span>
-                </div>
-                {/* Gerçekleşen tahsilatlar — hesaba fiilen giren para */}
-                {gelenler.length > 0 && (
-                  <>
-                    <div className="flex items-center justify-between mx-5 mb-2">
-                      <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-                        Tahsil edildi
-                      </span>
-                      <span className="mono text-[10px] font-bold" style={{ color: '#30a46c' }}>+{fmt(totalGelen)}</span>
-                    </div>
-                    <div className="tx-list mx-4 mb-3">
-                      {gelenler.map(t => (
-                        <div key={`th_${t.id}`} className="tx-item">
-                          <div className="tx-icon" style={{ background: 'rgba(48,164,108,0.08)' }}>
-                            <IconCheck color="#30a46c" size={18} strokeWidth={2.5} />
-                          </div>
-                          <div className="tx-info">
-                            <div className="tx-name">
-                              {t.debt_records?.person_name || 'Tahsilat'}
-                              {t.debt_records?.description ? ` · ${t.debt_records.description}` : ''}
-                            </div>
-                            <div className="tx-detail" style={{ color: '#30a46c' }}>
-                              Tahsil edildi · {new Date(t.transaction_date).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' })}
-                              {t.notes ? ` · ${t.notes}` : ''}
-                            </div>
-                          </div>
-                          <div className="tx-amount">
-                            <div className="tx-value" style={{ color: '#30a46c' }}>+{fmt(t.amount, t.currency || 'TRY')}</div>
-                            {(t.currency || 'TRY') !== 'TRY' && (
-                              <div className="mono text-[10px]" style={{ color: 'var(--muted)' }}>{fmt(toTry(t.amount, t.currency))}</div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-                {bekleyen.length > 0 && (
-                  <div className="flex items-center justify-between mx-5 mb-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-                      Beklenen
-                    </span>
-                  </div>
-                )}
-                <div className="tx-list mx-4 mb-3">
-                  {bekleyen.map(inc => (
-                    <div key={inc.id} className="tx-item">
-                      <div className="tx-icon" style={{ background: 'rgba(48,164,108,0.08)' }}>
-                        <IconTrendUp color="#30a46c" size={18} strokeWidth={2.2} />
-                      </div>
-                      <div className="tx-info">
-                        <div className="tx-name">{inc.name}</div>
-                        <div className="tx-detail" style={{ color: 'var(--muted)' }}>
-                          {kindLabel[inc.kind]}{inc.day ? ` · ${inc.day} ${selMonthShort}` : ''}
-                        </div>
-                      </div>
-                      <div className="tx-amount">
-                        <div className="tx-value" style={{ color: '#30a46c' }}>+{fmt(inc.amount, inc.currency)}</div>
-                        {inc.currency !== 'TRY' && (
-                          <div className="mono text-[10px]" style={{ color: 'var(--muted)' }}>{fmt(toTry(inc.amount, inc.currency))}</div>
-                        )}
-                        {inc.debtId && (
-                          <button onClick={() => handleTahsilEt(inc)} disabled={tahsilEden === inc.id}
-                            className="tx-badge mt-0.5"
-                            style={{ background: 'rgba(48,164,108,0.12)', color: '#30a46c', border: 'none', cursor: 'pointer' }}>
-                            {tahsilEden === inc.id ? '...' : 'Tahsil edildi'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Ayın net durumu */}
-                <div className="mx-4 mb-4 px-4 py-3 rounded-2xl flex items-center justify-between"
-                  style={{ background: net >= 0 ? 'rgba(48,164,108,0.06)' : 'rgba(229,72,77,0.05)' }}>
-                  <div>
-                    <div className="text-[11px] font-bold">{monthLabel(selectedMonth)} Net</div>
-                    <div className="text-[10px] mt-0.5" style={{ color: 'var(--muted)' }}>
-                      {fmt(totalIncome)} gelir − {fmt(monthOut)} gider
-                    </div>
-                  </div>
-                  <div className="mono text-base font-extrabold" style={{ color: net >= 0 ? '#30a46c' : '#e5484d' }}>
-                    {net >= 0 ? '+' : ''}{fmt(net)}
-                  </div>
-                </div>
-              </>
-            )
-          })()}
+        {/* ===== CHART ===== */}
+        <div className="mx-4 mt-4 glass p-4">
+          <div className="text-xs font-bold mb-2" style={{ color: 'var(--text)' }}>Aylık Gider Trendi</div>
+          <ResponsiveContainer width="100%" height={120}>
+            <BarChart data={chartData} barSize={20}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#8790a5' }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 9, fill: '#8790a5' }} axisLine={false} tickLine={false} width={40} tickFormatter={(v: number) => v >= 1000 ? `${(v/1000).toFixed(0)}k` : String(v)} />
+              <Tooltip formatter={(v: number) => [fmt(v), 'Tutar']} contentStyle={{ borderRadius: 12, border: '1px solid var(--border)', fontSize: 12 }} />
+              <Bar dataKey="tutar" fill="url(#navyGrad)" radius={[4, 4, 0, 0]} />
+              <defs><linearGradient id="navyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#2b2d6e" /><stop offset="100%" stopColor="#4a4db0" /></linearGradient></defs>
+            </BarChart>
+          </ResponsiveContainer>
         </div>
 
         {/* ===== ALACAK ERTELEME MODALI ===== */}
