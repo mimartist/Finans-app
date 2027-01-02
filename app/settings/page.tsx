@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import BottomNav from '@/components/BottomNav'
@@ -591,8 +592,7 @@ export default function SettingsPage() {
 
       {/* PIN Modal */}
       {pinModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-          <div className="glass-bold p-5 w-full max-w-sm">
+        <Modal onClose={() => setPinModal(null)}>
             <div className="flex items-center gap-2 mb-4">
               <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: 'rgba(43,45,110,0.08)' }}>
                 🔐
@@ -643,8 +643,7 @@ export default function SettingsPage() {
                 </div>
               </div>
             )}
-          </div>
-        </div>
+          </Modal>
       )}
     </div>
   )

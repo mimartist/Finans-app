@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import CoinLoader from '@/components/CoinLoader'
 import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
@@ -449,7 +450,7 @@ export default function DebtsPage() {
                       <div className="flex flex-col gap-1 mb-3">
                         {d.description && (
                           <div className="flex justify-between text-[11px]">
-                            <span style={{ color: 'var(--muted)' }}>Aciklama</span>
+                            <span style={{ color: 'var(--muted)' }}>Açıklama</span>
                             <span className="text-right max-w-[60%] truncate">{d.description}</span>
                           </div>
                         )}
@@ -551,7 +552,7 @@ export default function DebtsPage() {
                         <button onClick={() => { setIlaveModal(d); setIlaveAmount(''); setIlaveNotes('') }}
                           className="py-2 px-3 rounded-lg text-[12px] font-semibold"
                           style={{ background: 'rgba(217,119,6,0.08)', color: '#d97706', border: '1px solid rgba(217,119,6,0.2)' }}>
-                          + Ilave
+                          + İlave
                         </button>
                         <button onClick={() => handleSettle(d.id)}
                           className="py-2 px-3 rounded-lg text-[12px] font-medium"
@@ -575,22 +576,19 @@ export default function DebtsPage() {
 
         {/* Delete confirmation */}
         {deleteConfirm !== null && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold p-5 w-full max-w-sm rounded-2xl">
-              <div className="text-sm font-semibold mb-2">Kaydı Sil</div>
-              <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu kaydi kalıcı olarak silmek istediğinize emin misiniz?</div>
+          <Modal onClose={() => setDeleteConfirm(null)}>
+              <div className="modal-title mb-2">Kaydı Sil</div>
+              <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu kaydı kalıcı olarak silmek istediğinize emin misiniz?</div>
               <div className="flex gap-2">
                 <button onClick={() => setDeleteConfirm(null)} className="btn-outline flex-1 py-2.5 text-sm">İptal</button>
                 <button onClick={() => handleDelete(deleteConfirm)} className="btn-danger flex-1 py-2.5 text-sm">Sil</button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* Tahsilat / Ödeme modal */}
         {payModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold p-5 w-full max-w-sm rounded-2xl">
+          <Modal onClose={() => { setPayModal(null); setPayAmount(''); setCollectAccountId('') }}>
               {/* Başlık */}
               <div className="flex items-center gap-2 mb-1">
                 <div className="w-8 h-8 rounded-lg flex items-center justify-center text-base"
@@ -598,7 +596,7 @@ export default function DebtsPage() {
                   {payModal.type === 'alacak' ? '💰' : '💸'}
                 </div>
                 <div>
-                  <div className="text-sm font-semibold">{payModal.type === 'alacak' ? 'Tahsilat Al' : 'Ödeme Yap'}</div>
+                  <div className="modal-title">{payModal.type === 'alacak' ? 'Tahsilat Al' : 'Ödeme Yap'}</div>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{payModal.person_name}</div>
                 </div>
               </div>
@@ -664,22 +662,19 @@ export default function DebtsPage() {
                   {paying ? 'Kaydediliyor...' : 'Onayla'}
                 </button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* Add/Edit Form */}
         {showForm && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">{editId ? 'Kaydı Düzenle' : 'Yeni Kayıt'}</div>
+                <div className="modal-title">{editId ? 'Kaydı Düzenle' : 'Yeni Kayıt'}</div>
                 <button onClick={closeForm} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Kişi Adi</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Kişi Adı</label>
                   <input value={form.person_name} onChange={e => set('person_name', e.target.value)} placeholder="Örn: Ahmet" className="input" />
                 </div>
                 <div className="flex gap-3">
@@ -758,7 +753,7 @@ export default function DebtsPage() {
                       <input value={form.due_date} onChange={e => set('due_date', e.target.value)} type="date" className="input" />
                     </div>
                     <div className="flex-1">
-                      <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Aciklama</label>
+                      <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Açıklama</label>
                       <input value={form.description} onChange={e => set('description', e.target.value)} placeholder="Opsiyonel" className="input" />
                     </div>
                   </div>
@@ -776,19 +771,17 @@ export default function DebtsPage() {
               </div>
               <button onClick={handleSave} disabled={saving || !form.person_name || !form.amount}
                 className="btn-primary w-full mt-4 py-3">{saving ? 'Kaydediliyor...' : editId ? 'Güncelle' : 'Ekle'}</button>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* Ilave (Addition) Modal */}
         {ilaveModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold p-5 w-full max-w-sm rounded-2xl">
+          <Modal onClose={() => { setIlaveModal(null); setIlaveAmount(''); setIlaveNotes('') }}>
               <div className="flex items-center gap-2 mb-1">
                 <div className="w-8 h-8 rounded-lg flex items-center justify-center text-base"
                   style={{ background: 'rgba(217,119,6,0.1)' }}>+</div>
                 <div>
-                  <div className="text-sm font-semibold">Ilave Ekle</div>
+                  <div className="modal-title">İlave Ekle</div>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{ilaveModal.person_name}</div>
                 </div>
               </div>
@@ -803,14 +796,14 @@ export default function DebtsPage() {
 
               <div className="flex flex-col gap-3">
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Ilave Tutari</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>İlave Tutarı</label>
                   <input value={ilaveAmount} onChange={e => setIlaveAmount(e.target.value)}
                     placeholder="0" type="number" className="input mono" />
                 </div>
                 <div>
                   <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Not (Opsiyonel)</label>
                   <input value={ilaveNotes} onChange={e => setIlaveNotes(e.target.value)}
-                    placeholder="Orn: Ek is yapildi" className="input" />
+                    placeholder="Örn: Ek iş yapıldı" className="input" />
                 </div>
               </div>
 
@@ -828,8 +821,7 @@ export default function DebtsPage() {
                   {ilaveSaving ? 'Kaydediliyor...' : 'Ekle'}
                 </button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
       </div>
     </div>

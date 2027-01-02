@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import { useState, useRef, useEffect } from 'react'
 import { supabase, fmt, isDemo, authHeaders, localDateStr } from '@/lib/supabase'
 import type { CreditCard } from '@/lib/supabase'
@@ -160,16 +161,11 @@ export default function QuickAdd({ onClose }: Props) {
   })
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="w-full max-w-lg rounded-t-3xl p-6 slide-up" style={{ background: 'var(--bg2)', maxHeight: '90vh', overflowY: 'auto' }}>
-        {/* Handle bar */}
-        <div className="flex justify-center mb-4">
-          <div className="w-10 h-1 rounded-full" style={{ background: 'var(--border2)' }} />
-        </div>
+    <Modal onClose={onClose}>
 
         {/* Header */}
         <div className="flex justify-between items-center mb-5">
-          <div className="text-lg font-bold">Hızlı Ekle</div>
+          <div className="modal-title">Hızlı Ekle</div>
           <button onClick={onClose} className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: 'var(--bg4)' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2.5" strokeLinecap="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -212,7 +208,7 @@ export default function QuickAdd({ onClose }: Props) {
                 </div>
               </div>
               <div>
-                <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>Aciklama</label>
+                <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>Açıklama</label>
                 <input value={incomeForm.description} onChange={e => setInc('description', e.target.value)} placeholder="Opsiyonel" className="input" />
               </div>
               <div>
@@ -316,8 +312,8 @@ export default function QuickAdd({ onClose }: Props) {
             {/* Form fields */}
             <div className="flex flex-col gap-3">
               <div>
-                <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>Aciklama</label>
-                <input value={form.name} onChange={e => set('name', e.target.value)} placeholder="Örn: Market alisverisi" className="input" autoFocus />
+                <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>Açıklama</label>
+                <input value={form.name} onChange={e => set('name', e.target.value)} placeholder="Örn: Market alışverişi" className="input" autoFocus />
               </div>
               <div className="flex gap-3">
                 <div className="flex-1">
@@ -365,7 +361,6 @@ export default function QuickAdd({ onClose }: Props) {
             </button>
           </>
         )}
-      </div>
-    </div>
+      </Modal>
   )
 }

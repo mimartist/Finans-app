@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import { useState } from 'react'
 import { supabase, fmt } from '@/lib/supabase'
 import type { CreditCard } from '@/lib/supabase'
@@ -89,18 +90,12 @@ export default function OcrReview({ card, planId, isStatement, transactions, onC
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.5)' }}
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="w-full max-w-lg rounded-t-3xl p-5 slide-up" style={{ background: 'var(--bg2)', maxHeight: '90vh', overflowY: 'auto' }}>
-        {/* Handle bar */}
-        <div className="flex justify-center mb-3">
-          <div className="w-10 h-1 rounded-full" style={{ background: 'var(--border2)' }} />
-        </div>
+    <Modal onClose={onClose}>
 
         {/* Header */}
         <div className="flex justify-between items-center mb-4">
           <div className="flex items-center gap-2">
-            <div className="text-sm font-semibold">Ekstre Tarama Sonuçları</div>
+            <div className="modal-title">Ekstre Tarama Sonuçları</div>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full"
               style={{ background: 'rgba(13,148,136,0.1)', color: '#0d9488' }}>
               {items.length} işlem
@@ -201,7 +196,6 @@ export default function OcrReview({ card, planId, isStatement, transactions, onC
             {saving ? 'Kaydediliyor...' : `${selected.length} İşlemi Kaydet`}
           </button>
         </div>
-      </div>
-    </div>
+      </Modal>
   )
 }

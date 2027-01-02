@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { cardInfo, cardPeriod, linkCards, setStatementTotal, type CardData } from '@/lib/cards'
@@ -107,10 +108,9 @@ export default function CardSheet({ card, plan: orphan, data, userId, onClose, o
   const per = due >= 1 ? cardPeriod(due) : null
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)' }} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div role="dialog" aria-label={card || orphan ? 'Kartı düzenle' : 'Kart ekle'} className="slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ background: 'var(--bg2)', maxHeight: '90vh', overflowY: 'auto', paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)' }}>
+    <Modal onClose={onClose} label={card || orphan ? 'Kartı düzenle' : 'Kart ekle'}>
         <div className="flex justify-between items-center mb-3">
-          <div className="text-lg font-bold">{card || orphan ? 'Kartı düzenle' : 'Kart ekle'}</div>
+          <div className="modal-title">{card || orphan ? 'Kartı düzenle' : 'Kart ekle'}</div>
           <button onClick={onClose} aria-label="Kapat" className="rounded-xl flex items-center justify-center" style={{ width: 44, height: 44, background: 'var(--bg4)', border: 'none' }}>✕</button>
         </div>
         <div className="flex flex-col gap-3">
@@ -130,11 +130,10 @@ export default function CardSheet({ card, plan: orphan, data, userId, onClose, o
           </div>
         ) : (
           <div className="flex gap-2 mt-4">
-            {(card || orphan) && <button onClick={() => setConfirmDel(true)} className="btn-outline py-3 px-5 text-sm" style={{ color: '#b42318' }}>Sil</button>}
+            {(card || orphan) && <button onClick={() => setConfirmDel(true)} className="btn-outline py-3 text-sm flex-shrink-0" style={{ color: '#b42318', width: 84 }}>Sil</button>}
             <button onClick={save} disabled={busy || !valid} className="btn-primary flex-1 py-3 text-sm">{busy ? 'Kaydediliyor...' : 'Kaydet'}</button>
           </div>
         )}
-      </div>
-    </div>
+      </Modal>
   )
 }

@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import CoinLoader from '@/components/CoinLoader'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
@@ -357,7 +358,7 @@ export default function AccountsPage() {
 
   const tabs: { key: Tab; label: string; Icon: any }[] = [
     { key: 'hesaplar', label: 'Hesaplar', Icon: IconWallet },
-    { key: 'yatırımlar', label: 'Yatirimlar', Icon: IconTrendUp },
+    { key: 'yatırımlar', label: 'Yatırımlar', Icon: IconTrendUp },
     { key: 'alacak', label: 'Alacak/Borç', Icon: IconArrowsExchange },
   ]
 
@@ -568,12 +569,9 @@ export default function AccountsPage() {
 
         {/* Account Form Modal */}
         {showAccForm && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}
-            onClick={e => { if (e.target === e.currentTarget) closeAccForm() }}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal onClose={closeAccForm}>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">{editAcc ? 'Hesabı Düzenle' : 'Yeni Hesap'}</div>
+                <div className="modal-title">{editAcc ? 'Hesabı Düzenle' : 'Yeni Hesap'}</div>
                 <button onClick={closeAccForm} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
@@ -649,8 +647,7 @@ export default function AccountsPage() {
                   </div>
                 </div>
               )}
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* ===== TAB: YATIRIMLAR ===== */}
@@ -853,16 +850,14 @@ export default function AccountsPage() {
         ); })()}
         {/* ===== INVESTMENT EDIT MODAL ===== */}
         {editInv && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }} onClick={closeInvEdit}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal onClose={closeInvEdit}>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">Yatirimi Düzenle</div>
+                <div className="modal-title">Yatırımı Düzenle</div>
                 <button onClick={closeInvEdit} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Yatirim Adi</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Yatırım Adı</label>
                   <input value={invForm.name} onChange={e => setInv('name', e.target.value)} className="input" />
                 </div>
                 <div className="flex gap-3">
@@ -953,7 +948,7 @@ export default function AccountsPage() {
 
                 {editInv?.snapshot_date && (
                   <div className="text-[10px] text-right" style={{ color: 'var(--muted)' }}>
-                    Son guncelleme: {new Date(editInv.snapshot_date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}
+                    Son güncelleme: {new Date(editInv.snapshot_date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </div>
                 )}
               </div>
@@ -965,29 +960,27 @@ export default function AccountsPage() {
                   className="w-full mt-2 py-3 rounded-xl text-sm font-semibold">Sil</button>
               ) : (
                 <div className="mt-2 p-3 rounded-xl" style={{ background: 'rgba(220,38,38,0.06)', border: '1px solid rgba(220,38,38,0.15)' }}>
-                  <div className="text-[12px] font-medium mb-2 text-center" style={{ color: '#dc2626' }}>Bu yatirimi silmek istediğinize emin misiniz?</div>
+                  <div className="text-[12px] font-medium mb-2 text-center" style={{ color: '#dc2626' }}>Bu yatırımı silmek istediğinize emin misiniz?</div>
                   <div className="flex gap-2">
                     <button onClick={() => setInvDeleteConfirm(false)} className="flex-1 py-2 rounded-lg text-sm font-medium" style={{ background: 'var(--glass-fill-soft)', color: 'var(--text)' }}>İptal</button>
                     <button onClick={handleInvDelete} className="flex-1 py-2 rounded-lg text-sm font-semibold" style={{ background: '#dc2626', color: '#fff' }}>Evet, Sil</button>
                   </div>
                 </div>
               )}
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* ===== DEBT EDIT MODAL ===== */}
         {/* ===== TAHSİLAT MODAL ===== */}
         {collectModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold p-5 w-full max-w-sm rounded-2xl">
+          <Modal onClose={() => { setCollectModal(null); setCollectAmount(''); setCollectAccountId('') }}>
               <div className="flex items-center gap-2 mb-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center"
                   style={{ background: collectModal.type === 'alacak' ? 'rgba(5,150,105,0.1)' : 'rgba(220,38,38,0.08)' }}>
                   {collectModal.type === 'alacak' ? '💰' : '💸'}
                 </div>
                 <div>
-                  <div className="text-sm font-bold">{collectModal.type === 'alacak' ? 'Tahsilat Al' : 'Ödeme Yap'}</div>
+                  <div className="modal-title">{collectModal.type === 'alacak' ? 'Tahsilat Al' : 'Ödeme Yap'}</div>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{collectModal.person_name}</div>
                 </div>
               </div>
@@ -1047,21 +1040,18 @@ export default function AccountsPage() {
                   {collecting ? 'Kaydediliyor...' : 'Onayla'}
                 </button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {editDebt && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }} onClick={closeDebtEdit}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal onClose={closeDebtEdit}>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">Kaydı Düzenle</div>
+                <div className="modal-title">Kaydı Düzenle</div>
                 <button onClick={closeDebtEdit} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Kişi Adi</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Kişi Adı</label>
                   <input value={debtForm.person_name} onChange={e => setDbt('person_name', e.target.value)} className="input" />
                 </div>
                 <div className="flex gap-3">
@@ -1083,7 +1073,7 @@ export default function AccountsPage() {
                   <input value={debtForm.amount} onChange={e => setDbt('amount', e.target.value)} type="number" step="any" className="input mono" />
                 </div>
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Aciklama</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Açıklama</label>
                   <input value={debtForm.description} onChange={e => setDbt('description', e.target.value)} className="input" />
                 </div>
                 <div>
@@ -1099,15 +1089,14 @@ export default function AccountsPage() {
                   className="w-full mt-2 py-3 rounded-xl text-sm font-semibold">Sil</button>
               ) : (
                 <div className="mt-2 p-3 rounded-xl" style={{ background: 'rgba(220,38,38,0.06)', border: '1px solid rgba(220,38,38,0.15)' }}>
-                  <div className="text-[12px] font-medium mb-2 text-center" style={{ color: '#dc2626' }}>Bu kaydi silmek istediğinize emin misiniz?</div>
+                  <div className="text-[12px] font-medium mb-2 text-center" style={{ color: '#dc2626' }}>Bu kaydı silmek istediğinize emin misiniz?</div>
                   <div className="flex gap-2">
                     <button onClick={() => setDebtDeleteConfirm(false)} className="flex-1 py-2 rounded-lg text-sm font-medium" style={{ background: 'var(--glass-fill-soft)', color: 'var(--text)' }}>İptal</button>
                     <button onClick={handleDebtDelete} className="flex-1 py-2 rounded-lg text-sm font-semibold" style={{ background: '#dc2626', color: '#fff' }}>Evet, Sil</button>
                   </div>
                 </div>
               )}
-            </div>
-          </div>
+            </Modal>
         )}
       </div>
     </div>

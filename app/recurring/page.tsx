@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import CoinLoader from '@/components/CoinLoader'
 import { useEffect, useState } from 'react'
 import BackLink from '@/components/BackLink'
@@ -312,25 +313,21 @@ export default function RecurringPage() {
 
         {/* Delete confirm */}
         {deleteConfirm !== null && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold p-5 w-full max-w-sm">
-              <div className="text-sm font-semibold mb-2">Gideri Sil</div>
+          <Modal onClose={() => setDeleteConfirm(null)}>
+              <div className="modal-title mb-2">Gideri Sil</div>
               <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu gideri silmek istediğinize emin misiniz?</div>
               <div className="flex gap-2">
                 <button onClick={() => setDeleteConfirm(null)} className="btn-outline flex-1 py-2.5 text-sm">İptal</button>
                 <button onClick={() => handleDelete(deleteConfirm)} className="btn-danger flex-1 py-2.5 text-sm">Sil</button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* Add/Edit form */}
         {showForm && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">{editId ? 'Gideri Düzenle' : 'Yeni Gider'}</div>
+                <div className="modal-title">{editId ? 'Gideri Düzenle' : 'Yeni Gider'}</div>
                 <button onClick={closeForm} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
 
@@ -358,7 +355,7 @@ export default function RecurringPage() {
 
               <div className="flex flex-col gap-3">
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Gider Adi</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Gider Adı</label>
                   <input value={form.name} onChange={e => set('name', e.target.value)} placeholder="Örn: Elektrik" className="input" />
                 </div>
 
@@ -415,7 +412,7 @@ export default function RecurringPage() {
                       </div>
                     </div>
                     <div>
-                      <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Hatırlatma (gun)</label>
+                      <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Hatırlatma (gün)</label>
                       <input value={form.remind_days_before} onChange={e => set('remind_days_before', e.target.value)} type="number" className="input" />
                     </div>
                   </>
@@ -423,7 +420,7 @@ export default function RecurringPage() {
 
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                   <input type="checkbox" checked={form.is_variable} onChange={e => set('is_variable', e.target.checked)} className="w-4 h-4 rounded accent-[#0d9488]" />
-                  <span style={{ color: 'var(--muted)' }}>Degisken tutar</span>
+                  <span style={{ color: 'var(--muted)' }}>Değişken tutar</span>
                 </label>
 
                 {form.expense_type === 'one_time' && projects.length > 0 && (
@@ -459,8 +456,7 @@ export default function RecurringPage() {
                   Gideri Sil
                 </button>
               )}
-            </div>
-          </div>
+            </Modal>
         )}
       </div>
     </div>

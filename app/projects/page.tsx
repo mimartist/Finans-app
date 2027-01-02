@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import CoinLoader from '@/components/CoinLoader'
 import { useEffect, useState } from 'react'
 import BackLink from '@/components/BackLink'
@@ -258,10 +259,9 @@ export default function ProjectsPage() {
         )}
 
         {showForm && (
-          <div className="fixed inset-0 z-[60] flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)' }}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }}>
+          <Modal>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">{editId ? 'Projeyi Düzenle' : 'Yeni Proje'}</div>
+                <div className="modal-title">{editId ? 'Projeyi Düzenle' : 'Yeni Proje'}</div>
                 <button onClick={() => setShowForm(false)} aria-label="Kapat" className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
@@ -286,8 +286,7 @@ export default function ProjectsPage() {
                 </div>
               </div>
               <button onClick={handleSave} disabled={saving || !form.name} className="btn-primary w-full mt-4 py-3">{saving ? 'Kaydediliyor...' : 'Kaydet'}</button>
-            </div>
-          </div>
+            </Modal>
         )}
       </div>
     </div>

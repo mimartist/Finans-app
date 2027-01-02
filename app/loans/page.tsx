@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import CoinLoader from '@/components/CoinLoader'
 import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
@@ -501,43 +502,37 @@ export default function LoansPage() {
 
         {/* Delete Loan Confirm */}
         {deleteConfirm !== null && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)' }}>
-            <div className="glass p-5 w-full max-w-sm">
-              <div className="text-sm font-semibold mb-2">Krediyi Sil</div>
+          <Modal onClose={() => setDeleteConfirm(null)}>
+              <div className="modal-title mb-2">Krediyi Sil</div>
               <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu krediyi silmek istediğinize emin misiniz?</div>
               <div className="flex gap-2">
                 <button onClick={() => setDeleteConfirm(null)} className="btn-outline flex-1 py-2.5 text-sm">İptal</button>
                 <button onClick={() => handleDelete(deleteConfirm)} className="btn-danger flex-1 py-2.5 text-sm">Sil</button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* Delete Transaction Confirm */}
         {txDeleteConfirm !== null && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)' }}>
-            <div className="glass p-5 w-full max-w-sm">
-              <div className="text-sm font-semibold mb-2">Harcamayi Sil</div>
-              <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu harcamayi silmek istediğinize emin misiniz?</div>
+          <Modal onClose={() => setTxDeleteConfirm(null)}>
+              <div className="modal-title mb-2">Harcamayı Sil</div>
+              <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu harcamayı silmek istediğinize emin misiniz?</div>
               <div className="flex gap-2">
                 <button onClick={() => setTxDeleteConfirm(null)} className="btn-outline flex-1 py-2.5 text-sm">İptal</button>
                 <button onClick={() => handleTxDelete(txDeleteConfirm)} className="btn-danger flex-1 py-2.5 text-sm">Sil</button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* Loan Form Modal */}
         {showForm && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)' }}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">{editId ? 'Krediyi Düzenle' : 'Yeni Kredi'}</div>
+                <div className="modal-title">{editId ? 'Krediyi Düzenle' : 'Yeni Kredi'}</div>
                 <button onClick={closeForm} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
-                {inp('Kredi Adi', 'name', 'text', 'Örn: Mercedes Kredi')}
+                {inp('Kredi Adı', 'name', 'text', 'Örn: Mercedes Kredi')}
                 <div className="flex gap-3">
                   {inp('Banka', 'bank', 'text', 'Örn: Garanti')}
                   <div>
@@ -560,23 +555,20 @@ export default function LoansPage() {
                 <div className="flex gap-3">{inp('Orijinal Tutar', 'original_amount', 'number', '0')}{inp('Kalan Tutar', 'remaining_amount', 'number', '0')}</div>
                 <div className="flex gap-3">{inp('Aylık Ödeme', 'monthly_payment', 'number', '0')}{inp('Ödeme Günü', 'payment_day', 'number', '1-31')}</div>
                 <div className="flex gap-3">{inp('Toplam Taksit', 'total_installments', 'number', '0')}{inp('Ödenen Taksit', 'paid_installments', 'number', '0')}</div>
-                <div className="flex gap-3">{inp('Baslangic', 'start_date', 'date')}{inp('Bitis', 'end_date', 'date')}</div>
-                {inp('Teminat', 'collateral', 'text', 'Örn: Arac rehni')}
+                <div className="flex gap-3">{inp('Başlangıç', 'start_date', 'date')}{inp('Bitiş', 'end_date', 'date')}</div>
+                {inp('Teminat', 'collateral', 'text', 'Örn: Araç rehni')}
                 {inp('Notlar', 'notes', 'text')}
               </div>
               <button onClick={handleSave} disabled={saving || !form.name || !form.bank || !form.monthly_payment}
                 className="btn-primary w-full mt-4 py-3">{saving ? 'Kaydediliyor...' : editId ? 'Güncelle' : 'Ekle'}</button>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* Transaction Form Modal */}
         {txFormCardId !== null && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)' }}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">{txEditId ? 'Harcamayi Düzenle' : 'Yeni Harcama'}</div>
+                <div className="modal-title">{txEditId ? 'Harcamayı Düzenle' : 'Yeni Harcama'}</div>
                 <button onClick={closeTxForm} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
@@ -585,13 +577,13 @@ export default function LoansPage() {
                   <input value={txForm.transaction_date} onChange={e => setTx('transaction_date', e.target.value)} type="date" className="input" />
                 </div>
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Aciklama</label>
-                  <input value={txForm.description} onChange={e => setTx('description', e.target.value)} placeholder="Örn: Migros alisveris" className="input" />
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Açıklama</label>
+                  <input value={txForm.description} onChange={e => setTx('description', e.target.value)} placeholder="Örn: Migros alışveriş" className="input" />
                 </div>
                 <div>
                   <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Kategori</label>
                   <select value={txForm.category} onChange={e => setTx('category', e.target.value)} className="input">
-                    <option value="">Secin...</option>
+                    <option value="">Seçin...</option>
                     {CATEGORY_GROUPS.map(group => (
                       <optgroup key={group} label={group}>
                         {EXPENSE_CATEGORIES.filter(c => c.group === group).map(c => (
@@ -616,8 +608,7 @@ export default function LoansPage() {
               </div>
               <button onClick={handleTxSave} disabled={txSaving || !txForm.description || !txForm.amount}
                 className="btn-primary w-full mt-4 py-3">{txSaving ? 'Kaydediliyor...' : txEditId ? 'Güncelle' : 'Ekle'}</button>
-            </div>
-          </div>
+            </Modal>
         )}
         {cardSheet && <CardSheet card={cardSheet.card} plan={cardSheet.plan} data={cardData} userId={userId} onClose={() => setCardSheet(null)} onSaved={load} />}
       </div>

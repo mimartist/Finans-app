@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import CoinLoader from '@/components/CoinLoader'
 import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
@@ -242,7 +243,7 @@ export default function InvestmentsPage() {
         {investments.length === 0 ? (
           <div className="mx-4 glass p-6 text-center text-sm rounded-2xl" style={{ color: 'var(--muted)' }}>
             Henuz yatirim eklenmemis.<br />
-            <button onClick={openAdd} className="mt-2 text-sm font-medium" style={{ color: 'var(--accent)' }}>Yatirim Ekle</button>
+            <button onClick={openAdd} className="mt-2 text-sm font-medium" style={{ color: 'var(--accent)' }}>Yatırım Ekle</button>
           </div>
         ) : (
           <div className="flex flex-col gap-1.5 mx-4">
@@ -350,7 +351,7 @@ export default function InvestmentsPage() {
                         </div>
                         {inv.snapshot_date && (
                           <div className="text-[10px] text-right" style={{ color: 'var(--muted)' }}>
-                            Son guncelleme: {new Date(inv.snapshot_date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}
+                            Son güncelleme: {new Date(inv.snapshot_date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}
                           </div>
                         )}
                       </div>
@@ -399,29 +400,25 @@ export default function InvestmentsPage() {
         )}
 
         {deleteConfirm !== null && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold p-5 w-full max-w-sm rounded-2xl">
-              <div className="text-sm font-semibold mb-2">Yatirimi Sil</div>
-              <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu yatirimi silmek istediğinize emin misiniz?</div>
+          <Modal onClose={() => setDeleteConfirm(null)}>
+              <div className="modal-title mb-2">Yatırımı Sil</div>
+              <div className="text-[13px] mb-4" style={{ color: 'var(--muted)' }}>Bu yatırımı silmek istediğinize emin misiniz?</div>
               <div className="flex gap-2">
                 <button onClick={() => setDeleteConfirm(null)} className="btn-outline flex-1 py-2.5 text-sm">İptal</button>
                 <button onClick={() => handleDelete(deleteConfirm)} className="btn-danger flex-1 py-2.5 text-sm">Sil</button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {showForm && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(6px)' }}>
-            <div className="glass-bold slide-up w-full max-w-lg rounded-t-3xl p-5" style={{ maxHeight: '85vh', overflowY: 'auto' }}>
-              <div className="flex justify-center mb-3"><div style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--border2)' }} /></div>
+          <Modal>
               <div className="flex justify-between items-center mb-4">
-                <div className="text-sm font-semibold">{editId ? 'Yatirimi Düzenle' : 'Yeni Yatirim'}</div>
+                <div className="modal-title">{editId ? 'Yatırımı Düzenle' : 'Yeni Yatırım'}</div>
                 <button onClick={closeForm} className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'var(--glass-fill-soft)' }}>✕</button>
               </div>
               <div className="flex flex-col gap-3">
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Yatirim Adi</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Yatırım Adı</label>
                   <input value={form.name} onChange={e => set('name', e.target.value)} placeholder="Örn: BIST Hisse" className="input" />
                 </div>
                 <div className="flex gap-3">
@@ -462,8 +459,7 @@ export default function InvestmentsPage() {
               </div>
               <button onClick={handleSave} disabled={saving || !form.name || !form.quantity}
                 className="btn-primary w-full mt-4 py-3">{saving ? 'Kaydediliyor...' : editId ? 'Güncelle' : 'Ekle'}</button>
-            </div>
-          </div>
+            </Modal>
         )}
       </div>
     </div>

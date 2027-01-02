@@ -1,4 +1,5 @@
 'use client'
+import Modal from '@/components/Modal'
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import AnimatedNumber from '@/components/AnimatedNumber'
@@ -820,6 +821,16 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const [erteleDate, setErteleDate] = useState('')
   const [erteleSaving, setErteleSaving] = useState(false)
 
+  // Vade geçmişse bugünden, geçmemişse vadesinden ileri sayılır
+  const erteleSecenek = (due?: string | null): [string, string][] => {
+    const bugun = localDateStr()
+    const [y, m, g] = (due && due > bugun ? due : bugun).split('-').map(Number)
+    const str = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    // Ayın 31'i kısa aya taşmasın: 31 Ocak + 1 ay = 28 Şubat
+    const ay = (n: number) => str(new Date(y, m - 1 + n, Math.min(g, new Date(y, m + n, 0).getDate())))
+    return [['1 hafta', str(new Date(y, m - 1, g + 7))], ['1 ay', ay(1)], ['2 ay', ay(2)], ['3 ay', ay(3)]]
+  }
+
   async function handleErtele() {
     if (!erteleModal || !erteleDate) return
     setErteleSaving(true)
@@ -1273,7 +1284,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
             sub: a.gecikti ? `${a.gunFarki} gün gecikti` : daysUntilLabel(a.gunFarki),
             amount: a.amount, currency: a.currency, day: a.gecikti ? -50 : now.getDate() + a.gunFarki, late: a.gecikti,
             onAct: () => geldi(`al_${a.id}`, () => handleTahsilEt({ id: `al_${a.id}`, amount: a.amount, currency: a.currency, kind: 'alacak', debtId: a.id })),
-            actLabel: 'Geldi', onErtele: () => setErteleModal(a),
+            actLabel: 'Geldi', onErtele: () => { setErteleModal(a); setErteleDate(erteleSecenek(a.due_date)[1][1]) },
           }))
           if (isCurrent) birikmis.filter(b => b.ay > 0).forEach(b => todos.push({
             key: `bir_${b.d.id}`, sign: '+', name: b.ay > 1 ? `${b.d.person_name} · ${b.ay} ay birikmiş` : b.d.person_name,
@@ -1999,41 +2010,50 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
 
 
         {/* ===== ALACAK ERTELEME MODALI ===== */}
-        {erteleModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
-            onClick={e => { if (e.target === e.currentTarget) { setErteleModal(null); setErteleDate('') } }}>
-            <div className="glass p-6 w-full max-w-sm scale-in">
-              <div className="text-base font-bold mb-1">Alacağı Ertele</div>
-              <div className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
-                <span className="font-semibold" style={{ color: 'var(--text)' }}>{erteleModal.person_name}</span>
-                <span className="mono ml-2 font-bold">{fmt(erteleModal.amount, erteleModal.currency)}</span>
-                <div className="text-[11px] mt-1">
-                  Mevcut vade: {new Date(erteleModal.due_date).toLocaleDateString('tr-TR')}
-                </div>
+        {erteleModal && (() => {
+          const kapat = () => { setErteleModal(null); setErteleDate('') }
+          const gun = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
+          return (
+            <Modal onClose={kapat} label="Alacağı ertele">
+              <div className="modal-title">Alacağı ertele</div>
+              <div className="flex justify-between items-baseline gap-3 mt-3">
+                <span className="text-[16px] font-semibold truncate">{erteleModal.person_name}</span>
+                <span className="num text-[16px] font-semibold flex-shrink-0">{fmt(erteleModal.amount, erteleModal.currency)}</span>
               </div>
-              <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>
-                Yeni vade
+              {erteleModal.due_date && <div className="text-[14px] mt-0.5" style={{ color: 'var(--muted)' }}>Şu anki vade: {gun(erteleModal.due_date)}</div>}
+
+              <div className="text-[13px] font-medium mt-5 mb-2" style={{ color: 'var(--muted)' }}>Ne zamana?</div>
+              <div className="grid grid-cols-2 gap-2">
+                {erteleSecenek(erteleModal.due_date).map(([ad, tarih]) => {
+                  const on = erteleDate === tarih
+                  return (
+                    <button key={ad} onClick={() => setErteleDate(tarih)} aria-pressed={on} className="rounded-xl text-left px-3 py-2"
+                      style={{ minHeight: 54, cursor: 'pointer', background: on ? '#e3f1ef' : 'var(--bg2)', border: `1.5px solid ${on ? '#0f766e' : '#d9dbe0'}`, color: on ? '#0f5f58' : 'var(--text)' }}>
+                      <span className="block text-[15px] font-semibold">{ad}</span>
+                      <span className="block text-[13px]" style={{ color: on ? '#0f5f58' : 'var(--muted)' }}>{new Date(tarih + 'T12:00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              <label className="block mt-4">
+                <span className="block text-[13px] font-medium mb-1.5" style={{ color: 'var(--muted)' }}>Ya da tarih seç</span>
+                <input type="date" value={erteleDate} onChange={e => setErteleDate(e.target.value)} className="input" />
               </label>
-              <input type="date" value={erteleDate} onChange={e => setErteleDate(e.target.value)} className="input mb-2" />
-              <div className="text-[10px] mb-4" style={{ color: 'var(--muted)' }}>
-                Eski vade nota yazılır, böylece kaç kez ertelendiği kayıtta kalır.
-              </div>
-              <div className="flex gap-3">
-                <button onClick={() => { setErteleModal(null); setErteleDate('') }} className="btn-outline flex-1 py-3 text-sm">İptal</button>
-                <button onClick={handleErtele} disabled={erteleSaving || !erteleDate} className="btn-primary flex-1 py-3 text-sm">
+              <div className="text-[13px] mt-2" style={{ color: 'var(--muted)' }}>Eski vade nota yazılır.</div>
+              <div className="flex gap-3 mt-5">
+                <button onClick={kapat} className="btn-outline flex-1">Vazgeç</button>
+                <button onClick={handleErtele} disabled={erteleSaving || !erteleDate || erteleDate === erteleModal.due_date} className="btn-primary flex-1">
                   {erteleSaving ? 'Kaydediliyor...' : 'Ertele'}
                 </button>
               </div>
-            </div>
-          </div>
-        )}
+            </Modal>
+          )
+        })()}
 
         {/* ===== PAY MODAL ===== */}
         {payModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
-            onClick={e => { if (e.target === e.currentTarget) { setPayModal(null); setPayAmount(''); setPayAccountId(null); setPayMethod('hesap'); setPayCardId(null) } }}>
-            <div className="glass p-6 w-full max-w-sm scale-in">
-              <div className="text-base font-bold mb-1">{payModal.overdue ? 'Geçmiş Ödemeyi Onayla' : 'Ödeme Yap'}</div>
+          <Modal onClose={() => { setPayModal(null); setPayAmount(''); setPayAccountId(null); setPayMethod('hesap'); setPayCardId(null) }}>
+              <div className="modal-title mb-2">{payModal.overdue ? 'Geçmiş Ödemeyi Onayla' : 'Ödeme Yap'}</div>
               <div className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
                 <span className="font-semibold" style={{ color: 'var(--text)' }}>{payModal.name}</span>
                 <span className="mono ml-2 font-bold">{fmt(payModal.amount, payModal.currency)}</span>
@@ -2152,16 +2172,13 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                   disabled={paying || (payMethod === 'hesap' && !payAccountId) || (payMethod === 'kredi_karti' && !payCardId)}
                   className="btn-primary flex-1 py-3 text-sm">{paying ? 'Kaydediliyor...' : 'Onayla'}</button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* ===== UNDO CONFIRMATION MODAL ===== */}
         {undoConfirm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
-            onClick={e => { if (e.target === e.currentTarget) setUndoConfirm(null) }}>
-            <div className="glass p-6 w-full max-w-sm scale-in">
-              <div className="text-base font-bold mb-1">Ödemeyi Geri Al</div>
+          <Modal onClose={() => setUndoConfirm(null)}>
+              <div className="modal-title mb-2">Ödemeyi Geri Al</div>
               <div className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
                 <span className="font-semibold" style={{ color: 'var(--text)' }}>{undoConfirm.name}</span>
                 <span className="mono ml-2 font-bold">{fmt(undoConfirm.amount, undoConfirm.currency)}</span>
@@ -2172,19 +2189,16 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 <button onClick={handleUndo} disabled={undoing}
                   className="flex-1 py-3 text-sm rounded-xl font-semibold"
                   style={{ background: 'rgba(229,72,77,0.1)', color: '#e5484d', border: '1px solid rgba(229,72,77,0.3)' }}>
-                  {undoing ? 'Geri aliniyor...' : 'Geri Al'}
+                  {undoing ? 'Geri alınıyor...' : 'Geri Al'}
                 </button>
               </div>
-            </div>
-          </div>
+            </Modal>
         )}
 
         {/* ===== BU AYIN TUTARINI DÜZENLE ===== */}
         {amountModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: 'rgba(30,31,84,0.5)' }}
-            onClick={e => { if (e.target === e.currentTarget) setAmountModal(null) }}>
-            <div className="glass p-6 w-full max-w-sm scale-in">
-              <div className="text-base font-bold mb-1">{amountModal.name}</div>
+          <Modal onClose={() => setAmountModal(null)}>
+              <div className="modal-title mb-2">{amountModal.name}</div>
               <div className="text-[12px] mb-4" style={{ color: 'var(--muted)' }}>
                 {monthLabel(selectedMonth)} için tutar. Giderin normal tutarı
                 <span className="mono font-semibold" style={{ color: 'var(--text)' }}> {fmt(amountModal.baseAmount ?? amountModal.amount, amountModal.currency)} </span>
@@ -2212,8 +2226,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                   Normal tutara dön ({fmt(amountModal.baseAmount ?? 0, amountModal.currency)})
                 </button>
               )}
-            </div>
-          </div>
+            </Modal>
         )}
       </div>
     </div>
