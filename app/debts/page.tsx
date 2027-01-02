@@ -4,6 +4,7 @@ import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, localDateStr } from '@/lib/supabase'
+import { addProjectCollected } from '@/lib/cards'
 import type { DebtRecord, Account, DebtTransaction } from '@/lib/supabase'
 
 const freqLabels: Record<string, string> = { aylik: 'Aylık', haftalik: 'Haftalık', '2haftada1': '2 Haftada 1', duzensiz: 'Düzensiz' }
@@ -12,7 +13,7 @@ const emptyForm = {
   person_name: '', type: 'alacak' as 'alacak' | 'verecek', amount: '', currency: 'TRY',
   description: '', transaction_date: '', due_date: '', notes: '',
   is_recurring: false, frequency: 'aylik', expected_day: '', total_amount: '', paid_amount: '',
-  vat_included: false,
+  vat_included: false, project_id: '',
 }
 
 function daysOverdue(due: string): number {
@@ -54,6 +55,7 @@ export default function DebtsPage() {
   const [paying, setPaying] = useState(false)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [collectAccountId, setCollectAccountId] = useState<number | ''>('')
+  const [projects, setProjects] = useState<{ id: number; name: string }[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
   const [userId, setUserId] = useState<string | null>(null)
   const [debtTransactions, setDebtTransactions] = useState<Record<number, DebtTransaction[]>>({})
@@ -67,11 +69,13 @@ export default function DebtsPage() {
   const [usdTry, setUsdTry] = useState(0)
 
   async function load() {
-    const [{ data }, { data: rt }, { data: accs }] = await Promise.all([
+    const [{ data }, { data: rt }, { data: accs }, { data: prj }] = await Promise.all([
       supabase.from('debt_records').select('*').eq('is_settled', false).order('due_date', { nullsFirst: false }),
       supabase.from('exchange_rates').select('eur_try, usd_try').order('date', { ascending: false }).limit(1),
       supabase.from('accounts').select('*').eq('is_active', true).order('name'),
+      supabase.from('projects').select('id, name').order('name'),
     ])
+    setProjects(prj || [])
     setDebts(data || [])
     setAccounts(accs || [])
     if (rt?.[0]?.eur_try) setEurTry(rt[0].eur_try)
@@ -110,6 +114,7 @@ export default function DebtsPage() {
       total_amount: String(d.total_amount || ''),
       paid_amount: String(d.paid_amount || ''),
       vat_included: (d as any).vat_rate > 0,
+      project_id: String((d as any).project_id || ''),
     })
     setShowForm(true)
   }
@@ -128,12 +133,13 @@ export default function DebtsPage() {
       due_date: form.is_recurring ? null : (form.due_date || null),
       notes: form.notes || null,
       is_settled: false,
-      vat_rate: form.vat_included ? 20 : 0,
+      vat_rate: form.vat_included ? (Number((debts.find(d => d.id === editId) as any)?.vat_rate) || 20) : 0,
+      ...(projects.length ? { project_id: form.project_id ? Number(form.project_id) : null } : {}),
       is_recurring: form.is_recurring || false,
       frequency: form.is_recurring ? form.frequency : null,
       expected_day: form.is_recurring ? (parseInt(form.expected_day) || null) : null,
-      total_amount: form.is_recurring ? (parseFloat(form.total_amount) || null) : null,
-      paid_amount: form.is_recurring ? (parseFloat(form.paid_amount) || 0) : null,
+      // Tek seferliklerde bu ikisi tahsilat geçmişidir; düzenlerken silinmesin
+      ...(form.is_recurring ? { total_amount: parseFloat(form.total_amount) || null, paid_amount: parseFloat(form.paid_amount) || 0 } : {}),
       ...(userId ? { user_id: userId } : {}),
     }
 
@@ -206,6 +212,11 @@ export default function DebtsPage() {
       notes: collectAccountId ? `hesap_${collectAccountId}` : null,
       ...(userId ? { user_id: userId } : {}),
     })
+
+    if (payModal.type === 'alacak') {
+      try { await addProjectCollected((payModal as any).project_id, toTry(Math.min(amt, payModal.amount), payModal.currency)) }
+      catch (e: any) { alert('Uyarı: Proje tahsilatı güncellenemedi: ' + e.message) }
+    }
 
     if (isSettled) {
       setDebts(prev => prev.filter(d => d.id !== payModal.id))
@@ -688,6 +699,16 @@ export default function DebtsPage() {
                   <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Tutar (kalan)</label>
                   <input value={form.amount} onChange={e => set('amount', e.target.value)} placeholder="0" type="number" className="input mono" />
                 </div>
+
+                {projects.length > 0 && (
+                  <div>
+                    <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Proje</label>
+                    <select value={form.project_id} onChange={e => set('project_id', e.target.value)} className="input">
+                      <option value="">Projeye bağlı değil</option>
+                      {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </div>
+                )}
 
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                   <input type="checkbox" checked={form.vat_included} onChange={e => set('vat_included', e.target.checked)} className="w-4 h-4 rounded accent-[#0d9488]" />

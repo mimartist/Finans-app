@@ -45,6 +45,7 @@ class Query implements PromiseLike<Result> {
   private sel = '*'
   private one: 'single' | 'maybe' | null = null
   private returning = false
+  private conflict: string[] = []
 
   constructor(private table: string) {
     if (!store[table]) store[table] = []
@@ -53,7 +54,7 @@ class Query implements PromiseLike<Result> {
 
   select(cols = '*') { if (this.mode === 'select') this.sel = cols; else this.returning = true; return this }
   insert(p: any) { this.mode = 'insert'; this.payload = p; return this }
-  upsert(p: any) { this.mode = 'upsert'; this.payload = p; return this }
+  upsert(p: any, o?: { onConflict?: string }) { this.conflict = o?.onConflict?.split(',') || ['id']; this.mode = 'upsert'; this.payload = p; return this }
   update(p: any) { this.mode = 'update'; this.payload = p; return this }
   delete() { this.mode = 'delete'; return this }
 
@@ -95,6 +96,8 @@ class Query implements PromiseLike<Result> {
     const rows = store[this.table]
     if (this.mode === 'insert' || this.mode === 'upsert') {
       const list = (Array.isArray(this.payload) ? this.payload : [this.payload]).map((p: Row) => {
+        const old = this.mode === 'upsert' && rows.find(r => this.conflict.every(c => r[c] != null && r[c] == p[c]))
+        if (old) return Object.assign(old, p)
         const row = { id: nextId[this.table]++, created_at: new Date().toISOString(), ...p }
         rows.push(row)
         return row

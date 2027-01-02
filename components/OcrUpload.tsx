@@ -2,10 +2,12 @@
 import { useState, useRef } from 'react'
 import OcrReview from './OcrReview'
 import { authHeaders } from '@/lib/supabase'
+import type { CreditCard } from '@/lib/supabase'
 import type { ExtractedTransaction } from '@/lib/ocr-utils'
 
 type Props = {
-  cardId: number
+  card: CreditCard
+  planId?: number
   onComplete: () => void
 }
 
@@ -26,7 +28,7 @@ function compressImage(dataUrl: string, maxWidth = 2048): Promise<string> {
   })
 }
 
-export default function OcrUpload({ cardId, onComplete }: Props) {
+export default function OcrUpload({ card, planId, onComplete }: Props) {
   const [scanning, setScanning] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [results, setResults] = useState<ExtractedTransaction[] | null>(null)
@@ -126,7 +128,9 @@ export default function OcrUpload({ cardId, onComplete }: Props) {
       {/* Review modal */}
       {results && (
         <OcrReview
-          cardId={cardId}
+          card={card}
+          planId={scanType === 'ekstre' ? planId : undefined}
+          isStatement={scanType === 'ekstre'}
           transactions={results}
           onClose={() => setResults(null)}
           onSaved={() => { setResults(null); onComplete() }}

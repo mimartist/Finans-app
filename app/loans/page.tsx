@@ -6,6 +6,7 @@ import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, daysUntil, daysUntilLabel, localDateStr, isActiveInMonth, isLoanPayment } from '@/lib/supabase'
 import type { Loan, CreditCard, CreditCardStatement, CreditCardTransaction, ExchangeRate } from '@/lib/supabase'
 import { EXPENSE_CATEGORIES, CATEGORY_GROUPS } from '@/lib/categories'
+import { linkCards, cardMonthAmount, addCardSpend, adjustStatement, setStatementTotal } from '@/lib/cards'
 import OcrUpload from '@/components/OcrUpload'
 
 const emptyLoan = {
@@ -20,13 +21,15 @@ const emptyTx = {
 }
 
 const emptyCard = {
-  name: '', bank: '', credit_limit: '', currency: 'TRY', due_day: '', statement_day: '', current_spending: '',
+  name: '', bank: '', credit_limit: '', currency: 'TRY', due_day: '', statement_day: '', current_spending: '', monthly_estimate: '',
 }
 
 export default function LoansPage() {
   const [loans, setLoans] = useState<Loan[]>([])
   const [cards, setCards] = useState<CreditCard[]>([])
   const [statements, setStatements] = useState<CreditCardStatement[]>([])
+  const [plans, setPlans] = useState<any[]>([])        // kk_odeme giderleri: kartların aylık tahmini
+  const [overrides, setOverrides] = useState<any[]>([]) // bu ay için girilen tutarlar
   const [transactions, setTransactions] = useState<CreditCardTransaction[]>([])
   const [eurTry, setEurTry] = useState<number>(0)
   const [usdTry, setUsdTry] = useState<number>(0)
@@ -56,14 +59,17 @@ export default function LoansPage() {
 
   async function load() {
     const now = new Date()
-    const [{ data: lns }, { data: crd }, { data: stm }, { data: rates }, { data: txs }, { data: paidThisMonth }] = await Promise.all([
+    const [{ data: lns }, { data: crd }, { data: stm }, { data: rates }, { data: txs }, { data: paidThisMonth }, { data: kk }, ovr] = await Promise.all([
       supabase.from('loans').select('*').eq('is_active', true).order('monthly_payment', { ascending: false }),
       supabase.from('credit_cards').select('*').eq('is_active', true),
-      supabase.from('credit_card_statements').select('*').eq('period_year', now.getFullYear()).eq('period_month', now.getMonth() + 1),
+      supabase.from('credit_card_statements').select('*').gte('period_year', now.getFullYear()),
       supabase.from('exchange_rates').select('eur_try, usd_try').order('date', { ascending: false }).limit(1),
       supabase.from('credit_card_transactions').select('*').order('transaction_date', { ascending: false }),
       supabase.from('recurring_payments').select('*').eq('period_year', now.getFullYear()).eq('period_month', now.getMonth() + 1).eq('is_paid', true),
+      supabase.from('recurring_expenses').select('*').eq('is_active', true).eq('category', 'kk_odeme'),
+      supabase.from('recurring_expense_overrides').select('*').eq('period_year', now.getFullYear()).eq('period_month', now.getMonth() + 1),
     ])
+    setPlans(kk || []); setOverrides(ovr?.data || [])
     setLoans(lns || []); setCards(crd || []); setStatements(stm || []); setTransactions(txs || [])
     setPaidLoans(paidThisMonth || [])
     if (rates?.[0]?.eur_try) setEurTry(rates[0].eur_try)
@@ -80,12 +86,31 @@ export default function LoansPage() {
 
   const toTry = (loan: Loan, amount: number) => loan.currency === 'EUR' ? amount * eurTry : loan.currency === 'USD' ? amount * usdTry : amount
   // Bu ay gerçekten ödenecek taksitler: başlamamış ya da bitmiş planlar sayılmaz
+  const txTry = (a: number, c: string) => c === 'EUR' ? a * eurTry : c === 'USD' ? a * usdTry : a
   const nowD = new Date()
   const totalMonthly = loans
     .filter(l => isActiveInMonth(l.start_date, l.end_date, nowD.getFullYear(), nowD.getMonth() + 1))
     .reduce((s, l) => s + toTry(l, l.monthly_payment), 0)
   const totalRemaining = loans.reduce((s, l) => s + toTry(l, l.remaining_amount || 0), 0)
-  const totalKK = statements.reduce((s, st) => s + (st.total_amount || 0), 0)
+  // Kart ↔ aylık plan. Bugün ve Plan ekranlarıyla aynı hesap (lib/cards.ts)
+  const planOf = linkCards(cards, plans)
+  const cardInfo = (card: CreditCard) => {
+    const plan = plans.find(p => planOf.get(p.id)?.id === card.id)
+    const ay = (s: any, y: number, m: number) => s.card_id === card.id && s.period_year === y && s.period_month === m
+    const y = nowD.getFullYear(), m = nowD.getMonth() + 1
+    const stmt = statements.find(s => ay(s, y, m))
+    const next = new Date(y, m, 1)
+    const nextStmt = statements.find(s => ay(s, next.getFullYear(), next.getMonth() + 1))
+    const ovr = plan ? overrides.find(o => o.expense_id === plan.id) : null
+    const amount = cardMonthAmount(Number(plan?.amount) || 0, ovr ? Number(ovr.amount) : null, stmt?.total_amount)
+    const recs = paidLoans.filter(p => (plan && p.expense_id === plan.id) || p.notes === `cc_${card.id}`)
+    const odenen = recs.reduce((s, p) => s + (Number(p.amount) || 0), 0)
+    const paid = recs.length > 0 ? odenen >= amount - 0.01 : stmt?.is_paid === true
+    // Girilmiş bir rakam yoksa gösterilen tutar tahmindir
+    const tahmini = !ovr && (stmt?.total_amount || 0) < (Number(plan?.amount) || 0)
+    return { plan, stmt, nextStmt, ovr, amount, odenen, paid, tahmini }
+  }
+  const totalKK = cards.reduce((s, c) => s + cardInfo(c).amount, 0)
 
   const progressPct = (loan: Loan) => {
     if (!loan.total_installments) return 0
@@ -136,14 +161,15 @@ export default function LoansPage() {
   function openCardAdd() { setEditCardId(null); setCardForm(emptyCard); setShowCardForm(true) }
   function openCardEdit(card: CreditCard) {
     setEditCardId(card.id)
-    const stmt = statements.find(s => s.card_id === card.id)
+    const info = cardInfo(card)
     setCardForm({
       name: card.name, bank: card.bank,
       credit_limit: String((card as any).credit_limit || (card as any).limit_amount || ''),
       currency: (card as any).currency || 'TRY',
       due_day: String(card.due_day || ''),
       statement_day: String(card.statement_day || ''),
-      current_spending: stmt ? String(stmt.total_amount || '') : '',
+      current_spending: info.tahmini ? '' : String(info.amount || ''),
+      monthly_estimate: info.plan ? String(info.plan.amount || '') : '',
     })
     setShowCardForm(true)
   }
@@ -177,21 +203,41 @@ export default function LoansPage() {
       cardId = newCard.id
     }
 
-    const spending = parseFloat(cardForm.current_spending)
-    if (cardId && !isNaN(spending) && spending >= 0) {
-      const now = new Date()
-      const year = now.getFullYear(), month = now.getMonth() + 1
-      const existingStmt = statements.find(s => s.card_id === cardId)
-      if (existingStmt) {
-        await supabase.from('credit_card_statements').update({ total_amount: spending }).eq('id', existingStmt.id)
-      } else {
-        await supabase.from('credit_card_statements').insert({
-          card_id: cardId, period_year: year, period_month: month,
-          total_amount: spending, minimum_payment: 0, is_paid: false,
+    try {
+      // Aylık tahmin = kartın gider planı. Yoksa oluştur, varsa güncelle; böylece
+      // kart tek yerden yönetilir ve gelecek aylar Plan'a girer.
+      const before = editCardId ? cardInfo(cards.find(c => c.id === editCardId)!) : null
+      let plan = before?.plan || plans.find(p => linkCards([...cards, { id: cardId!, name: cardForm.name, bank: cardForm.bank } as CreditCard], plans).get(p.id)?.id === cardId)
+      const estimate = parseFloat(cardForm.monthly_estimate)
+      if (plan) {
+        const upd: any = { payment_day: dueDay }
+        if (!isNaN(estimate) && estimate >= 0) upd.amount = estimate
+        const { error } = await supabase.from('recurring_expenses').update(upd).eq('id', plan.id)
+        if (error) throw new Error(error.message)
+      } else if (estimate > 0) {
+        const { data, error } = await supabase.from('recurring_expenses').insert({
+          name: `${cardForm.name} (${cardForm.bank}) Kredi Kartı`, category: 'kk_odeme', amount: estimate, currency: 'TRY',
+          payment_day: dueDay, expense_type: 'recurring', is_variable: true, is_active: true, remind_days_before: 3,
           ...(userId ? { user_id: userId } : {}),
-        })
+        }).select().single()
+        if (error) throw new Error(error.message)
+        plan = data
       }
-    }
+
+      // Bu ayın borcu yalnızca değiştirildiyse yazılır
+      const spending = parseFloat(cardForm.current_spending)
+      if (cardId && !isNaN(spending) && spending >= 0 && !(before && !before.tahmini && before.amount === spending)) {
+        const year = nowD.getFullYear(), month = nowD.getMonth() + 1
+        await setStatementTotal(cardId, year, month, spending, userId)
+        if (plan) {
+          const { error } = await supabase.from('recurring_expense_overrides').upsert({
+            expense_id: plan.id, period_year: year, period_month: month, amount: spending,
+            ...(userId ? { user_id: userId } : {}),
+          }, { onConflict: 'expense_id,period_year,period_month' })
+          if (error) throw new Error(error.message)
+        }
+      }
+    } catch (e: any) { alert('Kart kaydedildi ama tutarlar yazılamadı: ' + e.message) }
 
     setCardSaving(false); closeCardForm(); await load()
   }
@@ -222,59 +268,22 @@ export default function LoansPage() {
   async function handleTxSave() {
     if (!txFormCardId || !txForm.description || !txForm.amount) return
     setTxSaving(true)
-    const now = new Date()
-    const amount = parseFloat(txForm.amount) || 0
-
-    // Ekstre yoksa ÖNCE oluştur — harcama hiçbir zaman ekstresiz kalmasın
-    let stmt = statements.find(s => s.card_id === txFormCardId)
-    if (!stmt && !txEditId) {
-      const { data: newStmt, error: stmtErr } = await supabase.from('credit_card_statements').insert({
-        card_id: txFormCardId,
-        period_year: now.getFullYear(),
-        period_month: now.getMonth() + 1,
-        total_amount: 0,
-        minimum_payment: 0,
-        is_paid: false,
-        ...(userId ? { user_id: userId } : {}),
-      }).select().single()
-      if (stmtErr || !newStmt) { alert('Hata: Ekstre oluşturulamadı: ' + (stmtErr?.message || '')); setTxSaving(false); return }
-      stmt = newStmt
+    const card = cards.find(c => c.id === txFormCardId)
+    const tx = {
+      transaction_date: txForm.transaction_date, description: txForm.description, category: txForm.category,
+      amount: parseFloat(txForm.amount) || 0, currency: txForm.currency,
     }
-
-    const txPayload = {
-      card_id: txFormCardId,
-      statement_id: stmt?.id || null,
-      transaction_date: txForm.transaction_date,
-      description: txForm.description,
-      category: txForm.category,
-      amount,
-      currency: txForm.currency,
-      ...(userId ? { user_id: userId } : {}),
-    }
-
-    if (txEditId) {
-      // Get old amount to adjust statement
-      const oldTx = transactions.find(t => t.id === txEditId)
-      const { error } = await supabase.from('credit_card_transactions').update(txPayload).eq('id', txEditId)
-      if (error) { alert('Hata: ' + error.message); setTxSaving(false); return }
-      // Adjust statement total
-      if (stmt && oldTx) {
-        const diff = amount - oldTx.amount
-        const { error: updErr } = await supabase.from('credit_card_statements').update({
-          total_amount: (stmt.total_amount || 0) + diff,
-        }).eq('id', stmt.id)
-        if (updErr) alert('Uyarı: Ekstre toplamı güncellenemedi: ' + updErr.message)
+    const oldTx = txEditId ? transactions.find(t => t.id === txEditId) : null
+    try {
+      if (!card) throw new Error('Kart bulunamadı')
+      // Düzenleme = yenisini doğru döneme ekle, eskisini kendi ekstresinden düş
+      await addCardSpend(card, tx, txTry(tx.amount, tx.currency), userId)
+      if (oldTx) {
+        const { error } = await supabase.from('credit_card_transactions').delete().eq('id', oldTx.id)
+        if (error) throw new Error(error.message)
+        await adjustStatement(oldTx.statement_id, -txTry(oldTx.amount, oldTx.currency))
       }
-    } else {
-      const { error } = await supabase.from('credit_card_transactions').insert(txPayload)
-      if (error) { alert('Hata: ' + error.message); setTxSaving(false); return }
-      if (stmt) {
-        const { error: updErr } = await supabase.from('credit_card_statements').update({
-          total_amount: (stmt.total_amount || 0) + amount,
-        }).eq('id', stmt.id)
-        if (updErr) alert('Uyarı: Ekstre toplamı güncellenemedi: ' + updErr.message)
-      }
-    }
+    } catch (e: any) { alert('Hata: ' + e.message) }
 
     setTxSaving(false); closeTxForm(); await load()
   }
@@ -284,14 +293,8 @@ export default function LoansPage() {
     if (tx) {
       const { error } = await supabase.from('credit_card_transactions').delete().eq('id', txId)
       if (error) { alert('Hata: ' + error.message); return }
-      // Adjust statement
-      const stmt = statements.find(s => s.card_id === tx.card_id)
-      if (stmt) {
-        const { error: updErr } = await supabase.from('credit_card_statements').update({
-          total_amount: Math.max(0, (stmt.total_amount || 0) - tx.amount),
-        }).eq('id', stmt.id)
-        if (updErr) alert('Uyarı: Ekstre toplamı güncellenemedi: ' + updErr.message)
-      }
+      try { await adjustStatement(tx.statement_id, -txTry(tx.amount, tx.currency)) }
+      catch (e: any) { alert('Uyarı: Ekstre toplamı güncellenemedi: ' + e.message) }
     }
     setTxDeleteConfirm(null); await load()
   }
@@ -507,11 +510,11 @@ export default function LoansPage() {
 
         <div className="flex flex-col gap-2 mx-4">
           {cards.map((card) => {
-            const stmt = statements.find(s => s.card_id === card.id)
+            const info = cardInfo(card)
             const days = card.due_day ? daysUntil(card.due_day) : null
             const cardTxs = transactions.filter(t => t.card_id === card.id).slice(0, 5)
             const isExpanded = expandedCards.has(card.id)
-            const isCardPaid = stmt?.is_paid === true
+            const isCardPaid = info.paid
             return (
               <div key={card.id} className="glass" style={isCardPaid ? { borderLeft: '3px solid #4ade9a' } : undefined}>
                 <div className="px-4 py-3 flex items-center gap-3">
@@ -526,17 +529,21 @@ export default function LoansPage() {
                   </div>
                   <div className="flex-1">
                     <div className="text-sm font-medium">{card.name}</div>
-                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>Ekstre: {card.statement_day}'i · Son ödeme: {card.due_day}'i</div>
+                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>Ekstre günü {card.statement_day} · son ödeme {card.due_day}</div>
+                    <div className="text-[11px] mt-0.5" style={{ color: info.plan ? 'var(--muted)' : '#b45309' }}>
+                      {info.plan ? `Planda ayda ${fmt(info.plan.amount)}` : 'Aylık tahmin yok, Plan\'a girmiyor'}
+                      {(info.nextStmt?.total_amount || 0) > 0 && ` · gelecek ay şimdiden ${fmt(info.nextStmt!.total_amount)}`}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <div className="text-right">
-                      {stmt ? (
+                      {info.amount > 0 ? (
                         <>
-                          <div className={isCardPaid ? 'mono text-sm font-semibold' : 'mono text-sm font-semibold amt-amber'} style={isCardPaid ? { color: '#4ade9a' } : undefined}>{fmt(stmt.total_amount)}</div>
+                          <div className={isCardPaid ? 'mono text-sm font-semibold' : 'mono text-sm font-semibold amt-amber'} style={isCardPaid ? { color: '#4ade9a' } : undefined}>{fmt(info.amount)}</div>
                           {isCardPaid ? (
                             <div className="text-[11px] mt-0.5 font-semibold" style={{ color: '#059669' }}>✓ Ödendi</div>
                           ) : (
-                            <div className="text-[11px] mt-0.5" style={{ color: days && days <= 3 ? '#dc2626' : 'var(--muted)' }}>{days !== null ? daysUntilLabel(days) : ''}</div>
+                            <div className="text-[11px] mt-0.5" style={{ color: days && days <= 3 ? '#dc2626' : 'var(--muted)' }}>{info.odenen > 0 ? `${fmt(info.odenen)} ödendi` : `${info.tahmini ? 'tahmini · ' : ''}${days !== null ? daysUntilLabel(days) : ''}`}</div>
                           )}
                         </>
                       ) : (
@@ -557,7 +564,7 @@ export default function LoansPage() {
                     style={{ background: 'rgba(13,148,136,0.08)', color: '#0d9488', border: '1px solid rgba(13,148,136,0.2)' }}>
                     + Harcama Ekle
                   </button>
-                  <OcrUpload cardId={card.id} onComplete={load} />
+                  <OcrUpload card={card} planId={info.plan?.id} onComplete={load} />
                   {cardTxs.length > 0 && (
                     <button onClick={() => toggleExpand(card.id)}
                       className="text-[11px] font-medium px-3 py-1.5 rounded-lg"
@@ -760,9 +767,14 @@ export default function LoansPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: '#d97706' }}>Bu Ay Harcama Tutarı</label>
-                  <input value={cardForm.current_spending} onChange={e => setCardForm(f => ({ ...f, current_spending: e.target.value }))} type="number" placeholder="Toplam ekstre tutarı" className="input mono" style={{ borderColor: 'rgba(217,119,6,0.3)' }} />
-                  <div className="text-[10px] mt-1" style={{ color: 'var(--muted)' }}>Bu ayın toplam kredi kartı borcunu girin. Dashboard'da görünür.</div>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: '#d97706' }}>Bu Ay Ödenecek Borç</label>
+                  <input value={cardForm.current_spending} onChange={e => setCardForm(f => ({ ...f, current_spending: e.target.value }))} type="number" placeholder="Ekstre gelmediyse boş bırak" className="input mono" style={{ borderColor: 'rgba(217,119,6,0.3)' }} />
+                  <div className="text-[10px] mt-1" style={{ color: 'var(--muted)' }}>Boşsa aylık tahmin kullanılır.</div>
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Aylık Tahmin</label>
+                  <input value={cardForm.monthly_estimate} onChange={e => setCardForm(f => ({ ...f, monthly_estimate: e.target.value }))} type="number" placeholder="Örn: 150000" className="input mono" />
+                  <div className="text-[10px] mt-1" style={{ color: 'var(--muted)' }}>Gelecek aylar Plan'da bu tutarla sayılır.</div>
                 </div>
               </div>
               <button onClick={handleCardSave} disabled={cardSaving || !cardForm.name || !cardForm.bank}

@@ -105,6 +105,7 @@ export type RecurringExpense = {
   expense_type: 'recurring' | 'one_time'
   expense_date?: string
   end_date?: string
+  project_id?: number | null
 }
 
 export type DebtRecord = {

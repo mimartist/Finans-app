@@ -1,6 +1,8 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
 import { supabase, fmt, isDemo, authHeaders, localDateStr } from '@/lib/supabase'
+import type { CreditCard } from '@/lib/supabase'
+import { addCardSpend, statementPeriod } from '@/lib/cards'
 import { EXPENSE_CATEGORIES, CATEGORY_GROUPS } from '@/lib/categories'
 
 type Props = { onClose: () => void }
@@ -20,6 +22,8 @@ export default function QuickAdd({ onClose }: Props) {
     description: '', due_date: '',
     is_recurring: false,
   })
+  const [cards, setCards] = useState<CreditCard[]>([])
+  const [cardId, setCardId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [photo, setPhoto] = useState<string | null>(null)
@@ -31,6 +35,9 @@ export default function QuickAdd({ onClose }: Props) {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUserId(session?.user?.id ?? null)
+    })
+    supabase.from('credit_cards').select('*').eq('is_active', true).then(({ data }: any) => {
+      setCards(data || []); setCardId(data?.[0]?.id ?? null)
     })
   }, [])
 
@@ -100,6 +107,21 @@ export default function QuickAdd({ onClose }: Props) {
       }
     } else {
       if (!form.name || !form.amount) { setSaving(false); return }
+      // Kartla harcama nakit gider değildir: kartın ekstresine işlenir
+      if (form.payment_method === 'kredi_karti') {
+        const card = cards.find(c => c.id === cardId)
+        if (!card) { setSaveError('Önce Krediler & Kartlar ekranından kart ekle'); setSaving(false); return }
+        try {
+          const amount = parseFloat(form.amount) || 0
+          let amountTry = amount
+          if (form.currency !== 'TRY') {
+            const { data: rt } = await supabase.from('exchange_rates').select('eur_try, usd_try').order('date', { ascending: false }).limit(1)
+            amountTry = amount * ((form.currency === 'EUR' ? rt?.[0]?.eur_try : rt?.[0]?.usd_try) || 0)
+          }
+          await addCardSpend(card, { transaction_date: form.expense_date || localDateStr(), description: form.name, category: form.category, amount, currency: form.currency }, amountTry, userId)
+        } catch (e: any) { setSaveError('Hata: ' + e.message); setSaving(false); return }
+        setSaving(false); onClose(); return
+      }
       const isRecurring = form.payment_method === 'duzenli'
       const payload: any = {
         name: form.name, category: form.category,
@@ -114,9 +136,6 @@ export default function QuickAdd({ onClose }: Props) {
       } else {
         payload.expense_date = form.expense_date || null
         payload.payment_day = form.expense_date ? new Date(form.expense_date).getDate() : null
-      }
-      if (form.payment_method === 'kredi_karti') {
-        payload.subcategory = 'Kredi Kartı'
       }
       let result = await supabase.from('recurring_expenses').insert(payload)
       if (result.error) {
@@ -275,6 +294,24 @@ export default function QuickAdd({ onClose }: Props) {
                 </button>
               ))}
             </div>
+
+            {form.payment_method === 'kredi_karti' && (
+              <div className="mb-3">
+                {cards.length === 0
+                  ? <div className="text-[12px]" style={{ color: '#b45309' }}>Kayıtlı kart yok. Önce Krediler & Kartlar ekranından ekle.</div>
+                  : <>
+                      <select value={cardId ?? ''} onChange={e => setCardId(Number(e.target.value))} className="input" aria-label="Kart">
+                        {cards.map(c => <option key={c.id} value={c.id}>{c.name} ({c.bank})</option>)}
+                      </select>
+                      {(() => {
+                        const c = cards.find(x => x.id === cardId)
+                        if (!c || !form.expense_date) return null
+                        const p = statementPeriod(c, form.expense_date)
+                        return <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>{c.due_day} {new Date(p.year, p.month - 1, 1).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })} ödemesine girer</div>
+                      })()}
+                    </>}
+              </div>
+            )}
 
             {/* Form fields */}
             <div className="flex flex-col gap-3">

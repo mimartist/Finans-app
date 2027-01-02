@@ -11,6 +11,7 @@ import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp
 import NotificationBell from '@/components/NotificationBell'
 import type { Account, Loan, RecurringExpense, ExchangeRate, DebtRecord, CreditCard } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
+import { linkCards, cardMonthAmount, isCardSpend, addCardSpend, setStatementTotal, removeCardSpendFor, addProjectCollected } from '@/lib/cards'
 import Link from 'next/link'
 
 type PayRecord = { id: number; amount: number; date?: string; notes?: string }
@@ -33,6 +34,8 @@ type PaymentItem = {
   // overrideId doluysa bu ay için özel bir tutar girilmiş demektir
   baseAmount?: number
   overrideId?: number
+  // Kart borcuysa bağlı kart (credit_cards.id)
+  cardId?: number
 }
 
 type PastUnpaidItem = PaymentItem & {
@@ -84,6 +87,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const [loans, setLoans] = useState<Loan[]>([])
   const [recurring, setRecurring] = useState<RecurringExpense[]>([])
   const [creditCards, setCreditCards] = useState<CreditCard[]>([])
+  // Bu yıl ve sonrası: aya özel tutarlar ve kart ekstreleri (plan hesabı için)
+  const [aySpecial, setAySpecial] = useState<{ ovr: any[]; stmts: any[] }>({ ovr: [], stmts: [] })
   const [rates, setRates] = useState<ExchangeRate | null>(null)
   const [loading, setLoading] = useState(true)
   const [investTotalTry, setInvestTotalTry] = useState(0)
@@ -132,7 +137,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       setAllAlacak([]); setRates(MOCK_RATES); setInvestTotalTry(85000); setHisseTry(52000); setFonTry(33000); setKriptoTry(22000)
       return { accs: MOCK_ACCOUNTS, lnsList: MOCK_LOANS, recList: MOCK_RECURRING }
     }
-    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs, cpRes, prjRes] = await Promise.all([
+    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs, cpRes, prjRes, ovrRes, stmRes] = await Promise.all([
       supabase.from('accounts').select('*').eq('is_active', true),
       supabase.from('loans').select('*').eq('is_active', true),
       supabase.from('recurring_expenses').select('*').eq('is_active', true).order('payment_day'),
@@ -146,7 +151,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       supabase.from('debt_transactions').select('*, debt_records(person_name, description)').eq('type', 'tahsilat'),
       supabase.from('checkpoints').select('*').order('check_date'),
       supabase.from('projects').select('id, name, client'),
+      supabase.from('recurring_expense_overrides').select('*').gte('period_year', new Date().getFullYear()),
+      supabase.from('credit_card_statements').select('*').gte('period_year', new Date().getFullYear()),
     ])
+    setAySpecial({ ovr: ovrRes?.data || [], stmts: stmRes?.data || [] })
     const ratesData = rt?.[0] || null
     setAccounts(acc || []); setLoans(lns || []); setRecurring(rec || []); setAllAlacak(recAlacak || []); setRates(ratesData); setCreditCards(crds || [])
     setTahsilatlar(tahs?.data || [])
@@ -204,6 +212,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       ccCards = crds || []
       overrideList = ovr?.data || []
     }
+    const cardOf = linkCards(ccCards, recList)
+    const linkedCardIds = new Set(Array.from(cardOf.values()).map((c: any) => c.id))
     const overrideFor = (expenseId: number) => overrideList.find((o: any) => o.expense_id === expenseId)
     const now = new Date()
     const isCurrentMonth = m.year === now.getFullYear() && m.month === now.getMonth() + 1
@@ -225,26 +235,30 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
     })
 
     const expItems: PaymentItem[] = recList.filter(r => {
-      if (!r.payment_day || r.category === 'nakit') return false
+      if (!r.payment_day || r.category === 'nakit' || isCardSpend(r)) return false
       if (r.expense_type === 'one_time' && r.expense_date) { const d = new Date(r.expense_date); return d.getFullYear() === m.year && d.getMonth() + 1 === m.month }
       if (r.end_date) { const end = new Date(r.end_date); if (new Date(m.year, m.month - 1, 1) > end) return false }
       return true
     }).map(r => {
-      const recs = toRecords(paidList.filter(p => p.expense_id === r.id))
+      // Kart planıysa kartın kendisiyle tek satır: ekstre ve ödemeler birleşir
+      const card: any = cardOf.get(r.id)
+      const stmt = card ? ccStatements.find((s: any) => s.card_id === card.id) : null
+      const recs = toRecords(paidList.filter(p => p.expense_id === r.id || (card && p.notes === `cc_${card.id}`)))
       // Bu ay için özel tutar girilmişse onu kullan, yoksa giderin normal tutarı
       const ovr = overrideFor(r.id)
-      const amount = ovr ? Number(ovr.amount) : r.amount
-      const isPaid = isSettled(recs, amount)
-      return { id: `exp_${r.id}`, name: r.name, amount, currency: r.currency, day: r.payment_day!, type: r.category, source: 'recurring' as const, sourceId: r.id, days: isCurrentMonth ? daysUntil(r.payment_day!) : 0, paid: isPaid, overdue: isCurrentMonth && !isPaid && r.payment_day! < todayDay, paidRecordId: recs[0]?.id, paidNotes: recs[0]?.notes, paidAmount: sumOf(recs), payRecords: recs, baseAmount: r.amount, overrideId: ovr?.id }
+      const amount = cardMonthAmount(r.amount, ovr ? Number(ovr.amount) : null, stmt?.total_amount)
+      const isPaid = isSettled(recs, amount) || (recs.length === 0 && !!stmt?.is_paid)
+      return { id: `exp_${r.id}`, name: r.name, amount, currency: r.currency, day: r.payment_day!, type: r.category, source: 'recurring' as const, sourceId: r.id, days: isCurrentMonth ? daysUntil(r.payment_day!) : 0, paid: isPaid, overdue: isCurrentMonth && !isPaid && r.payment_day! < todayDay, paidRecordId: recs[0]?.id, paidNotes: recs[0]?.notes, paidAmount: sumOf(recs), payRecords: recs, baseAmount: r.amount, overrideId: ovr?.id, cardId: card?.id }
     })
 
-    const ccItems: PaymentItem[] = ccCards.map((card: any) => {
+    // Planı olmayan kartlar: yalnızca ekstresi girilmişse ayrı satır
+    const ccItems: PaymentItem[] = ccCards.filter((c: any) => !linkedCardIds.has(c.id)).map((card: any) => {
       const stmt = ccStatements.find((s: any) => s.card_id === card.id)
       const dueDay = card.due_day || 10
       const amount = stmt?.total_amount || 0
       const days = isCurrentMonth ? daysUntil(dueDay) : 0
       const recs = toRecords(paidList.filter(p => p.notes === `cc_${card.id}`))
-      const isPaid = stmt?.is_paid || isSettled(recs, amount)
+      const isPaid = isSettled(recs, amount) || (recs.length === 0 && !!stmt?.is_paid)
       // Ekstresi girilmemiş / borcu olmayan kart ödeme listesinde yer kaplamasın
       if (amount === 0 && !isPaid) return null
       return {
@@ -254,7 +268,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
         days, paid: isPaid,
         overdue: isCurrentMonth && !isPaid && dueDay < todayDay && amount > 0,
         paidRecordId: recs[0]?.id, paidNotes: recs[0]?.notes,
-        paidAmount: sumOf(recs), payRecords: recs,
+        paidAmount: sumOf(recs), payRecords: recs, cardId: card.id,
       }
     }).filter(Boolean) as PaymentItem[]
 
@@ -279,16 +293,21 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
           // O aya özel tutarlar — bu liste de baz tutarı değil girilen tutarı
           // esas almalı, yoksa tutarı düşürülmüş bir ay hiç kapanmaz
           supabase.from('recurring_expense_overrides').select('*').eq('period_year', pm.year).eq('period_month', pm.month),
+          supabase.from('credit_card_statements').select('*').eq('period_year', pm.year).eq('period_month', pm.month),
         ])
       }))
       for (let i = 1; i <= 6; i++) {
         const pm = monthOffset(m, -i)
-        const [{ data: pastPaid }, pastOvr] = pastResults[i - 1]
+        const [{ data: pastPaid }, pastOvr, pastStm] = pastResults[i - 1]
         const pastPaidList = pastPaid || []
         const pastOvrList = pastOvr?.data || []
+        const pastStmtFor = (r: any) => {
+          const c: any = cardOf.get(r.id)
+          return c ? (pastStm?.data || []).find((s: any) => s.card_id === c.id) : null
+        }
         const pastAmountFor = (r: any) => {
           const o = pastOvrList.find((x: any) => x.expense_id === r.id)
-          return o ? Number(o.amount) : r.amount
+          return cardMonthAmount(r.amount, o ? Number(o.amount) : null, pastStmtFor(r)?.total_amount)
         }
         const pmLabel = `${MONTH_NAMES[pm.month - 1]} ${pm.year}`
         // Kayıt bu aydan sonra başladıysa o ay için "ödenmemiş" sayma
@@ -324,20 +343,40 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
           if (createdAt && createdAt > monthEnd) return false
           return true
         }).forEach(r => {
-          const recs = toRecords(pastPaidList.filter((p: any) => p.expense_id === r.id))
+          const recs = toRecords(pastPaidList.filter((p: any) => p.expense_id === r.id || (cardOf.get(r.id) && p.notes === `cc_${(cardOf.get(r.id) as any).id}`)))
           const tutar = pastAmountFor(r)
-          if (!isSettled(recs, tutar)) {
+          if (!isSettled(recs, tutar) && !(recs.length === 0 && pastStmtFor(r)?.is_paid)) {
             pastItems.push({
               id: `past_exp_${r.id}_${pm.year}_${pm.month}`,
               name: r.name, amount: tutar, currency: r.currency, day: r.payment_day!,
               type: r.category, source: 'recurring', sourceId: r.id,
               days: 0, paid: false, overdue: true,
               paidAmount: sumOf(recs), payRecords: recs,
-              baseAmount: r.amount,
+              baseAmount: r.amount, cardId: (cardOf.get(r.id) as any)?.id,
               overrideId: pastOvrList.find((x: any) => x.expense_id === r.id)?.id,
               monthLabel: pmLabel, periodYear: pm.year, periodMonth: pm.month,
             })
           }
+        })
+      }
+      // Tarihi geçmiş ama ödenmemiş tek seferlikler (iş maliyetleri dahil):
+      // ay değişince listeden ve borçtan düşmesin
+      const ilk = monthOffset(m, -6)
+      const ilkGun = `${ilk.year}-${String(ilk.month).padStart(2, '0')}-01`
+      const ayBas = `${m.year}-${String(m.month).padStart(2, '0')}-01`
+      const eski = recList.filter(r => r.expense_type === 'one_time' && !isCardSpend(r) && r.expense_date && r.expense_date >= ilkGun && r.expense_date < ayBas)
+      if (eski.length > 0) {
+        const { data: eskiPays } = await supabase.from('recurring_payments').select('*').in('expense_id', eski.map(r => r.id)).eq('is_paid', true)
+        eski.forEach(r => {
+          const recs = toRecords((eskiPays || []).filter((p: any) => p.expense_id === r.id))
+          if (isSettled(recs, r.amount)) return
+          const [ey, em, ed] = r.expense_date!.slice(0, 10).split('-').map(Number)
+          pastItems.push({
+            id: `past_one_${r.id}`, name: r.name, amount: r.amount, currency: r.currency, day: ed,
+            type: r.category, source: 'recurring', sourceId: r.id, days: 0, paid: false, overdue: true,
+            paidAmount: sumOf(recs), payRecords: recs,
+            monthLabel: `${ed} ${MONTH_NAMES[em - 1]} ${ey}`, periodYear: ey, periodMonth: em,
+          })
         })
       }
       // Grafiğin son çubuğu: bu ay şimdiye kadar ödenenler
@@ -401,10 +440,12 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   // gelen, tamamı ödenmemiş tek seferlik giderler. Alacakların karşılığı —
   // alacak varlığa giriyorsa bu da borç tarafına girmeli.
   const odenecekler = useMemo(() => {
-    const ayBasi = `${currentMonth.year}-${String(currentMonth.month).padStart(2, '0')}-01`
+    // Son 6 ayın ödenmemişleri de borçtur — tarihi geçti diye silinmez
+    const ilk = monthOffset(currentMonth, -6)
+    const ayBasi = `${ilk.year}-${String(ilk.month).padStart(2, '0')}-01`
     const bugun = new Date(); bugun.setHours(0, 0, 0, 0)
     return recurring
-      .filter(r => r.expense_type === 'one_time' && r.expense_date && r.expense_date >= ayBasi)
+      .filter(r => r.expense_type === 'one_time' && r.expense_date && r.expense_date >= ayBasi && !isCardSpend(r))
       .map(r => {
         const odenen = oneTimePays.filter(p => p.expense_id === r.id).reduce((s, p) => s + p.amount, 0)
         const kalan = r.amount - odenen
@@ -484,10 +525,35 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   // Tek seferlik giderler (perde, yaz ekstra vb.) o aya düşüyorsa
   const oneTimeForMonth = useCallback((y: number, mo: number) =>
     recurring
-      .filter(r => r.expense_type === 'one_time' && r.expense_date)
+      .filter(r => r.expense_type === 'one_time' && r.expense_date && !isCardSpend(r))
       .filter(r => { const d = new Date(r.expense_date!); return d.getFullYear() === y && d.getMonth() + 1 === mo })
       .reduce((s, r) => s + toTry(r.amount, r.currency), 0)
   , [recurring, eurTry, usdTry]) // eslint-disable-line
+
+  // Aya özel farklar: bu ay farklı girilen tutar (ör. kart 262.000, tahmini
+  // 150.000) ve plana bağlı olmayan kartların ekstresi
+  const ayFarki = useCallback((y: number, mo: number) => {
+    const ay = (x: any) => x.period_year === y && x.period_month === mo
+    const cardOf = linkCards(creditCards, recurring)
+    const bagli = new Set(Array.from(cardOf.values()).map(c => c.id))
+    const fark = recurring
+      .filter(r => r.payment_day && r.category !== 'nakit' && r.expense_type !== 'one_time' && isActiveInMonth(null, r.end_date, y, mo))
+      .reduce((s, r) => {
+        const o = aySpecial.ovr.find(x => ay(x) && x.expense_id === r.id)
+        const c = cardOf.get(r.id)
+        const st = c && aySpecial.stmts.find(x => ay(x) && x.card_id === c.id)
+        return s + toTry(cardMonthAmount(r.amount, o ? Number(o.amount) : null, st?.total_amount) - r.amount, r.currency)
+      }, 0)
+    return fark + aySpecial.stmts.filter(x => ay(x) && !bagli.has(x.card_id) && creditCards.some(c => c.id === x.card_id))
+      .reduce((s, x) => s + (Number(x.total_amount) || 0), 0)
+  }, [aySpecial, creditCards, recurring, eurTry, usdTry]) // eslint-disable-line
+
+  // Önceki aylardan kalan: ödenmemiş tek seferlikler bu ay çıkar sayılır. Aynı
+  // mantıkla bir işe bağlı gecikmiş alacak da bu ay girer — iş bir bütündür.
+  const ayBasiStr = `${currentMonth.year}-${String(currentMonth.month).padStart(2, '0')}-01`
+  const gecikenOdenecekTry = odenecekler.filter(o => o.date < ayBasiStr).reduce((s, o) => s + toTry(o.kalan, o.currency), 0)
+  const isGecikenAlacak = (d: DebtRecord) => !d.is_recurring && !!(d as any).project_id && !!d.due_date && d.due_date < ayBasiStr
+  const gecikenIsAlacakTry = allAlacak.filter(isGecikenAlacak).reduce((s, d) => s + toTry(d.amount, d.currency), 0)
 
   // İçinde olunan ayda zaten ödenmiş tutar. Nakit bakiyesi bu ödemeleri
   // yansıttığı için ilk ayın giderinden düşülür; yoksa aynı para iki kez sayılır.
@@ -605,9 +671,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
     for (let i = 0; i < SIM_MAX_MONTHS; i++) {
       const m = monthOffset(currentMonth, i)
       const growth = Math.pow(1 + infl, i / 12)
-      let out = (monthlyObligation(m.year, m.month) + oneTimeForMonth(m.year, m.month)) * growth
-      if (i === 0) out = Math.max(0, out - currentPaidTotal)
-      const income = incomeExDeposit(m.year, m.month) + extra
+      let out = (monthlyObligation(m.year, m.month) + ayFarki(m.year, m.month) + oneTimeForMonth(m.year, m.month)) * growth
+      if (i === 0) out = Math.max(0, out - currentPaidTotal) + gecikenOdenecekTry
+      const income = incomeExDeposit(m.year, m.month) + extra + (i === 0 ? gecikenIsAlacakTry : 0)
       const yillikNet = Math.max(taban, annualNetPct - dusus * i)
       const depFaiz = deposit > 0 ? deposit * yillikNet / 100 / 12 : 0
       const fonGetiri = fon > 0 ? fon * fonAylik : 0
@@ -638,7 +704,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       }
     }
     return { months: null, endMonth: null, marks, interestTotal, finalBalance: idle + fon + deposit, series, rows }
-  }, [cashTry, depositTry, investTry, fonTry, simWithInvest, currentMonth, currentPaidTotal, monthlyObligation, oneTimeForMonth, incomeExDeposit, simInflation, simExtra, simStopaj, simRateDrop, simFonAylik]) // eslint-disable-line
+  }, [cashTry, depositTry, investTry, fonTry, simWithInvest, currentMonth, currentPaidTotal, monthlyObligation, ayFarki, gecikenOdenecekTry, gecikenIsAlacakTry, oneTimeForMonth, incomeExDeposit, simInflation, simExtra, simStopaj, simRateDrop, simFonAylik]) // eslint-disable-line
 
   // ── 12 AYLIK PROJEKSİYON ────────────────────────────────────────────────
   // Simülasyonla aynı model (aynı başlangıç parası, aynı faiz, aynı ilk ay
@@ -774,6 +840,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       amount: value,
       ...(userId ? { user_id: userId } : {}),
     }, { onConflict: 'expense_id,period_year,period_month' })
+    if (!error && amountModal.cardId) {
+      try { await setStatementTotal(amountModal.cardId, year, month, value, userId) }
+      catch (e: any) { alert('Uyarı: Kart ekstresi güncellenemedi: ' + e.message) }
+    }
     setAmountSaving(false)
     if (error) {
       alert(error.message?.includes('recurring_expense_overrides')
@@ -852,12 +922,12 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
           ...(userId ? { user_id: userId } : {})
         })
         if (error) { alert('Hata: ' + error.message); setPaying(false); return }
-        if (isCC) {
-          const stmt = await supabase.from('credit_card_statements').select('id').eq('card_id', payModal.sourceId).eq('period_year', year).eq('period_month', month).single()
-          if (stmt.data) {
-            const { error: stmtErr } = await supabase.from('credit_card_statements').update({ is_paid: true }).eq('id', stmt.data.id)
-            if (stmtErr) alert('Uyarı: Ekstre ödendi olarak işaretlenemedi: ' + stmtErr.message)
-          }
+        if (payModal.cardId) {
+          // Kısmi/asgari ödeme ekstreyi kapatmaz
+          const tamam = payModal.paidAmount + payAmt >= payModal.amount - 0.01
+          const { error: stmtErr } = await supabase.from('credit_card_statements').update({ is_paid: tamam })
+            .eq('card_id', payModal.cardId).eq('period_year', year).eq('period_month', month)
+          if (stmtErr) alert('Uyarı: Ekstre durumu güncellenemedi: ' + stmtErr.message)
         }
       }
       if (payModal.source === 'loan') {
@@ -880,15 +950,12 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
           else setAccounts(prev => prev.map(a => a.id === payAccountId ? { ...a, balance: a.balance - deduct } : a))
         }
       } else if (payMethod === 'kredi_karti' && payCardId) {
-        // Add as credit card transaction
-        const stmtMonth = month, stmtYear = year
-        const { data: existingStmt } = await supabase.from('credit_card_statements').select('*').eq('card_id', payCardId).eq('period_year', stmtYear).eq('period_month', stmtMonth)
-        if (existingStmt && existingStmt.length > 0) {
-          await supabase.from('credit_card_transactions').insert({ card_id: payCardId, statement_id: existingStmt[0].id, transaction_date: today, description: payModal.name, category: payModal.type, amount: payAmt, currency: payModal.currency, ...(userId ? { user_id: userId } : {}) })
-          await supabase.from('credit_card_statements').update({ total_amount: (existingStmt[0].total_amount || 0) + payAmt }).eq('id', existingStmt[0].id)
-        } else {
-          const { data: newStmt } = await supabase.from('credit_card_statements').insert({ card_id: payCardId, period_year: stmtYear, period_month: stmtMonth, total_amount: payAmt, minimum_payment: 0, is_paid: false, ...(userId ? { user_id: userId } : {}) }).select().single()
-          if (newStmt) await supabase.from('credit_card_transactions').insert({ card_id: payCardId, statement_id: newStmt.id, transaction_date: today, description: payModal.name, category: payModal.type, amount: payAmt, currency: payModal.currency, ...(userId ? { user_id: userId } : {}) })
+        // Harcama, tarihine göre ait olduğu ekstreye yazılır
+        const card = creditCards.find(c => c.id === payCardId)
+        if (card) {
+          try {
+            await addCardSpend(card, { transaction_date: today, description: payModal.name, category: payModal.type, amount: payAmt, currency: payModal.currency }, toTry(payAmt, payModal.currency), userId)
+          } catch (e: any) { alert('Uyarı: Harcama karta işlenemedi: ' + e.message) }
         }
       }
       // nakit: no account deduction, just record the payment
@@ -941,6 +1008,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       }
       const { error } = await supabase.from('recurring_payments').delete().eq('id', recordId)
       if (error) { alert('Hata: ' + error.message); setDeletingRecId(null); return }
+      try { await removeCardSpendFor(rec, payModal.name, toTry) } catch (e: any) { alert('Uyarı: Karttaki harcama silinemedi: ' + e.message) }
+      if (payModal.cardId) await supabase.from('credit_card_statements').update({ is_paid: false })
+        .eq('card_id', payModal.cardId).eq('period_year', rec.period_year).eq('period_month', rec.period_month)
     }
     setDeletingRecId(null)
     setPayModal(null); setPayAmount('')
@@ -970,6 +1040,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
         is_settled: kalan <= 0.01,
       }).eq('id', d.id)
       if (e2) alert('Uyarı: Alacak bakiyesi güncellenemedi: ' + e2.message)
+      else try { await addProjectCollected((d as any).project_id, toTry(Math.min(inc.amount, d.amount), d.currency)) }
+      catch (e: any) { alert('Uyarı: Proje tahsilatı güncellenemedi: ' + e.message) }
     }
     setTahsilEden(null)
     await reloadAll()
@@ -1004,15 +1076,16 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       }
 
       // Kredi kartı ödemesi geri alınıyorsa ekstredeki is_paid işaretini de kaldır
-      if (undoConfirm.source === 'recurring' && undoConfirm.type === 'kredi_karti') {
+      if (undoConfirm.cardId) {
         const year = undoConfirm.periodYear ?? now.getFullYear()
         const month = undoConfirm.periodMonth ?? (now.getMonth() + 1)
         await supabase.from('credit_card_statements').update({ is_paid: false })
-          .eq('card_id', undoConfirm.sourceId).eq('period_year', year).eq('period_month', month)
+          .eq('card_id', undoConfirm.cardId).eq('period_year', year).eq('period_month', month)
       }
 
       // Delete the recurring_payments record
       await supabase.from('recurring_payments').delete().eq('id', undoConfirm.paidRecordId)
+      try { await removeCardSpendFor(paymentRecord, undoConfirm.name, toTry) } catch (e: any) { alert('Uyarı: Karttaki harcama silinemedi: ' + e.message) }
     }
 
     setUndoing(false)
@@ -1506,11 +1579,13 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 const sum = (a: DebtRecord[]) => a.reduce((t, d) => t + tl(d), 0)
                 const duzenli = allAlacak.filter(d => d.is_recurring && (d as any).in_forecast !== false)
                 const disari = allAlacak.filter(d => d.is_recurring && (d as any).in_forecast === false)
-                const tekDahil = allAlacak.filter(d => !d.is_recurring && d.due_date && d.due_date >= ayBasi && d.due_date <= sonGun)
+                const tekDahil = allAlacak.filter(d => isGecikenAlacak(d) || (!d.is_recurring && d.due_date && d.due_date >= ayBasi && d.due_date <= sonGun))
                 const tarihsiz = allAlacak.filter(d => !d.is_recurring && !d.due_date)
-                const gecmis = allAlacak.filter(d => !d.is_recurring && d.due_date && d.due_date < ayBasi)
+                const gecmis = allAlacak.filter(d => !d.is_recurring && d.due_date && d.due_date < ayBasi && !isGecikenAlacak(d))
+                const gecmisGider = pastUnpaid.filter(p => !p.id.startsWith('past_one_')).reduce((t, p) => t + toTry(Math.max(0, p.amount - p.paidAmount), p.currency), 0)
                 const sonra = allAlacak.filter(d => !d.is_recurring && d.due_date && d.due_date > sonGun)
-                let tekGider = 0
+                let tekGider = gecikenOdenecekTry
+                const buAyFark = ayFarki(currentMonth.year, currentMonth.month)
                 for (let i = 0; i < N; i++) { const m = monthOffset(currentMonth, i); tekGider += oneTimeForMonth(m.year, m.month) }
                 const bitis = (d: DebtRecord) => { const e = (d as any).end_date as string | undefined; return e ? ` · ${new Date(e).toLocaleDateString('tr-TR', { month: 'short', year: 'numeric' })}'e kadar` : '' }
                 const isimler = (a: DebtRecord[]) => Array.from(new Set(a.map(d => d.person_name))).slice(0, 3).join(', ') + (new Set(a.map(d => d.person_name)).size > 3 ? '…' : '')
@@ -1518,7 +1593,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 const dahil: [string, string, string][] = [
                   ['Başlangıç parası', 'vadesiz, mevduat, fon, hisse, döviz', short(cashTry + investTry)],
                   ['Kredi ve düzenli giderler', 'bitenler bittiği ay düşer', `${short(monthlyObligation(currentMonth.year, currentMonth.month))}/ay`],
-                  ...(tekGider > 0 ? [['Tek seferlik ödemeler', '2 yıl içinde tarihi olanlar', short(tekGider)] as [string, string, string]] : []),
+                  ...(tekGider > 0 ? [['Tek seferlik ödemeler', gecikenOdenecekTry > 0 ? `${short(gecikenOdenecekTry)} gecikmiş, bu ay sayılıyor` : '2 yıl içinde tarihi olanlar', short(tekGider)] as [string, string, string]] : []),
+                  ...(Math.abs(buAyFark) >= 500 ? [['Bu ayın farkı', 'kart ekstresi gibi bu ay farklı girilenler', `${buAyFark > 0 ? '+' : '−'}${short(buAyFark)}`] as [string, string, string]] : []),
                   ...duzenli.map(d => [d.person_name, `her ay${bitis(d)}`, `+${short(tl(d))}/ay`] as [string, string, string]),
                   ...(tekDahil.length ? [['Tarihi belli alacaklar', isimler(tekDahil), `+${short(sum(tekDahil))}`] as [string, string, string]] : []),
                   ['Mevduat faizi', `her ay ${simRateDrop} puan düşer, en az %15`, `%${brut.toFixed(0)}`],
@@ -1530,6 +1606,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                   ...(tarihsiz.length ? [['Tarihi olmayan alacaklar', isimler(tarihsiz), short(sum(tarihsiz))] as [string, string, string]] : []),
                   ...(gecmis.length ? [['Vadesi geçmiş alacaklar', isimler(gecmis), short(sum(gecmis))] as [string, string, string]] : []),
                   ...(sonra.length ? [['2 yıldan sonraki alacaklar', isimler(sonra), short(sum(sonra))] as [string, string, string]] : []),
+                  ...(gecmisGider > 0 ? [['Geçen aylardan ödenmemişler', 'Bugün\'de gecikmiş görünen düzenli giderler', short(gecmisGider)] as [string, string, string]] : []),
                   ...(planGelir === 0 ? [['Yeni iş', 'yukarıdan seçersen eklenir', ''] as [string, string, string]] : []),
                   ...(num(simInflation) === 0 ? [['Zam / enflasyon', 'giderler bugünkü gibi kalır', ''] as [string, string, string]] : []),
                 ]
@@ -1956,7 +2033,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
 
               {/* Payment method tabs */}
               <div className="flex gap-1.5 mb-4 p-1 rounded-xl" style={{ background: 'var(--glass-fill-soft)' }}>
-                {([['hesap', 'Hesaptan', IconBank], ['kredi_karti', 'Kredi Kartı', IconCreditCard], ['nakit', 'Nakit', IconCash]] as const).map(([val, label, Icon]) => (
+                {([['hesap', 'Hesaptan', IconBank], ['kredi_karti', 'Kredi Kartı', IconCreditCard], ['nakit', 'Nakit', IconCash]] as const).filter(([v]) => v !== 'kredi_karti' || (!payModal.cardId && payModal.type !== 'kk_odeme')).map(([val, label, Icon]) => (
                   <button key={val} onClick={() => setPayMethod(val)}
                     className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] font-semibold transition-all"
                     style={{

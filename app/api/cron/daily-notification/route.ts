@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { sendPushToAll } from '@/lib/push'
 import { isActiveInMonth, isLoanPayment } from '@/lib/supabase'
+import { linkCards, cardMonthAmount, isCardSpend } from '@/lib/cards'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -143,9 +144,14 @@ export async function GET(request: Request) {
     }
   }
 
+  // Kart ve onun 'kk_odeme' gideri aynı borç — tek kez bildirilir
+  const cardOf = linkCards((cards || []) as any[], (recurring || []) as any[])
+  const linkedCardIds = new Set(Array.from(cardOf.values()).map((c: any) => c.id))
+
   // Recurring expenses (exclude non-recurring / one_time for daily reminders)
   for (const r of (recurring || [])) {
     if (!r.payment_day && r.expense_type !== 'one_time') continue
+    if (isCardSpend(r)) continue
     if (r.expense_type === 'one_time') {
       if (paidOnceExpenseIds.has(r.id)) continue
       if (r.expense_date) {
@@ -157,7 +163,10 @@ export async function GET(request: Request) {
       }
       continue
     }
-    addMonthly(r.name, amountFor(r.id, r.amount), r.currency, r.payment_day, paidExpenseIds.has(r.id))
+    const card: any = cardOf.get(r.id)
+    const stmt = card && (statements || []).find((s: any) => s.card_id === card.id)
+    addMonthly(r.name, cardMonthAmount(amountFor(r.id, r.amount), null, stmt?.total_amount), r.currency, r.payment_day,
+      paidExpenseIds.has(r.id) || (!!card && (!!stmt?.is_paid || isCardPaid(card.id))))
   }
 
   // Loans
@@ -170,6 +179,7 @@ export async function GET(request: Request) {
 
   // Credit cards (only with statements that aren't paid)
   for (const c of (cards || [])) {
+    if (linkedCardIds.has(c.id)) continue
     const stmt = (statements || []).find((s: any) => s.card_id === c.id)
     if (!stmt || stmt.is_paid || !stmt.total_amount || isCardPaid(c.id)) continue
     const dueDay = c.due_day || 10

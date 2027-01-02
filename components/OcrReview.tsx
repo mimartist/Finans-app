@@ -1,19 +1,23 @@
 'use client'
 import { useState } from 'react'
 import { supabase, fmt } from '@/lib/supabase'
+import type { CreditCard } from '@/lib/supabase'
+import { addCardSpend, setStatementTotal, statementPeriod } from '@/lib/cards'
 import { EXPENSE_CATEGORIES, CATEGORY_GROUPS } from '@/lib/categories'
 import type { ExtractedTransaction } from '@/lib/ocr-utils'
 
 type ReviewItem = ExtractedTransaction & { selected: boolean; key: string }
 
 type Props = {
-  cardId: number
+  card: CreditCard
+  planId?: number        // ekstre ise bu ayın tutarı plana da yazılır
+  isStatement: boolean
   transactions: ExtractedTransaction[]
   onClose: () => void
   onSaved: () => void
 }
 
-export default function OcrReview({ cardId, transactions, onClose, onSaved }: Props) {
+export default function OcrReview({ card, planId, isStatement, transactions, onClose, onSaved }: Props) {
   const [items, setItems] = useState<ReviewItem[]>(
     transactions.map((tx, i) => ({ ...tx, selected: true, key: `ocr-${i}` }))
   )
@@ -44,69 +48,35 @@ export default function OcrReview({ cardId, transactions, onClose, onSaved }: Pr
     setError(null)
 
     try {
-      const now = new Date()
-      const year = now.getFullYear()
-      const month = now.getMonth() + 1
+      const { data: { session } } = await supabase.auth.getSession()
+      const userId = session?.user?.id ?? null
+      const { data: rt } = await supabase.from('exchange_rates').select('eur_try, usd_try').order('date', { ascending: false }).limit(1)
+      const tl = (a: number, c: string) => a * (c === 'EUR' ? rt?.[0]?.eur_try || 0 : c === 'USD' ? rt?.[0]?.usd_try || 0 : 1)
 
-      // Find or create statement
-      const { data: existingStmts } = await supabase
-        .from('credit_card_statements')
-        .select('*')
-        .eq('card_id', cardId)
-        .eq('period_year', year)
-        .eq('period_month', month)
-
-      let stmtId: number | null = null
-      let currentTotal = 0
-
-      if (existingStmts && existingStmts.length > 0) {
-        stmtId = existingStmts[0].id
-        currentTotal = existingStmts[0].total_amount || 0
-      } else {
-        const { data: newStmt } = await supabase
-          .from('credit_card_statements')
-          .insert({
-            card_id: cardId,
-            period_year: year,
-            period_month: month,
-            total_amount: 0,
-            minimum_payment: 0,
-            is_paid: false,
-          })
-          .select()
-          .single()
-        if (newStmt) {
-          stmtId = newStmt.id
+      if (isStatement) {
+        // Ekstre: bütün satırlar tek dönemdir, dönem en son harcamadan bulunur.
+        // Toplam, ekstrenin toplamıdır — önceden işlenenlerin üstüne eklenmez.
+        const son = selected.map(t => t.transaction_date).sort().pop()!
+        const p = statementPeriod(card, son)
+        const toplam = selected.reduce((s, t) => s + tl(t.amount, t.currency), 0)
+        await setStatementTotal(card.id, p.year, p.month, toplam, userId)
+        const { data: st } = await supabase.from('credit_card_statements').select('id')
+          .eq('card_id', card.id).eq('period_year', p.year).eq('period_month', p.month).limit(1)
+        const { error: insErr } = await supabase.from('credit_card_transactions').insert(selected.map(t => ({
+          card_id: card.id, statement_id: st?.[0]?.id ?? null, transaction_date: t.transaction_date, description: t.description,
+          category: t.category, amount: t.amount, currency: t.currency, ...(userId ? { user_id: userId } : {}),
+        })))
+        if (insErr) throw new Error(insErr.message)
+        if (planId) {
+          const { error: ovErr } = await supabase.from('recurring_expense_overrides').upsert({
+            expense_id: planId, period_year: p.year, period_month: p.month, amount: toplam, ...(userId ? { user_id: userId } : {}),
+          }, { onConflict: 'expense_id,period_year,period_month' })
+          if (ovErr) throw new Error(ovErr.message)
         }
-      }
-
-      // Insert all selected transactions
-      const payload = selected.map(tx => ({
-        card_id: cardId,
-        statement_id: stmtId,
-        transaction_date: tx.transaction_date,
-        description: tx.description,
-        category: tx.category,
-        amount: tx.amount,
-        currency: tx.currency,
-      }))
-
-      const { error: insertErr } = await supabase
-        .from('credit_card_transactions')
-        .insert(payload)
-
-      if (insertErr) {
-        setError(`Kaydetme hatasi: ${insertErr.message}`)
-        setSaving(false)
-        return
-      }
-
-      // Update statement total
-      if (stmtId) {
-        await supabase
-          .from('credit_card_statements')
-          .update({ total_amount: currentTotal + total })
-          .eq('id', stmtId)
+      } else {
+        for (const t of selected) {
+          await addCardSpend(card, { transaction_date: t.transaction_date, description: t.description, category: t.category, amount: t.amount, currency: t.currency }, tl(t.amount, t.currency), userId)
+        }
       }
 
       setSaving(false)

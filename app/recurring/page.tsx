@@ -11,7 +11,7 @@ const emptyForm = {
   name: '', category: 'fatura', subcategory: '', amount: '', currency: 'TRY',
   payment_day: '', is_variable: false, vat_included: false, remind_days_before: '3',
   expense_type: 'recurring' as 'recurring' | 'one_time',
-  expense_date: '', end_date: '',
+  expense_date: '', end_date: '', project_id: '',
 }
 
 export default function RecurringPage() {
@@ -22,6 +22,7 @@ export default function RecurringPage() {
   const [showForm, setShowForm] = useState(false)
   const [editId, setEditId] = useState<number | null>(null)
   const [form, setForm] = useState(emptyForm)
+  const [projects, setProjects] = useState<{ id: number; name: string }[]>([])
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<number | null>(null)
@@ -32,10 +33,12 @@ export default function RecurringPage() {
   const [showDone, setShowDone] = useState(false)
 
   async function load() {
-    const [{ data }, { data: rt }] = await Promise.all([
+    const [{ data }, { data: rt }, { data: prj }] = await Promise.all([
       supabase.from('recurring_expenses').select('*').eq('is_active', true).order('payment_day', { nullsFirst: false }),
       supabase.from('exchange_rates').select('eur_try, usd_try').order('date', { ascending: false }).limit(1),
+      supabase.from('projects').select('id, name').order('name'),
     ])
+    setProjects(prj || [])
     setExpenses(data || [])
     setRates(rt?.[0] || null)
     const oneIds = (data || []).filter((e: any) => e.expense_type === 'one_time').map((e: any) => e.id)
@@ -92,6 +95,7 @@ export default function RecurringPage() {
       remind_days_before: String(e.remind_days_before || '3'),
       expense_type: e.expense_type || 'recurring',
       expense_date: e.expense_date || '',
+      project_id: String(e.project_id || ''),
       end_date: e.end_date || '',
     })
     setShowForm(true)
@@ -106,7 +110,8 @@ export default function RecurringPage() {
       amount: parseFloat(form.amount) || 0, currency: form.currency,
       is_variable: form.is_variable, is_active: true,
       // KDV'li işaretliyse tutar KDV dahil kabul edilir; kâr hesabında ayrıştırılır
-      vat_rate: form.vat_included ? 20 : 0,
+      vat_rate: form.vat_included ? (Number((expenses.find(x => x.id === editId) as any)?.vat_rate) || 20) : 0,
+      ...(projects.length ? { project_id: form.project_id ? Number(form.project_id) : null } : {}),
       expense_type: form.expense_type,
       remind_days_before: parseInt(form.remind_days_before) || 3,
       ...(userId ? { user_id: userId } : {}),
@@ -419,6 +424,16 @@ export default function RecurringPage() {
                   <input type="checkbox" checked={form.is_variable} onChange={e => set('is_variable', e.target.checked)} className="w-4 h-4 rounded accent-[#0d9488]" />
                   <span style={{ color: 'var(--muted)' }}>Degisken tutar</span>
                 </label>
+
+                {form.expense_type === 'one_time' && projects.length > 0 && (
+                  <div>
+                    <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: 'var(--muted)' }}>Proje</label>
+                    <select value={form.project_id} onChange={e => set('project_id', e.target.value)} className="input">
+                      <option value="">Projeye bağlı değil</option>
+                      {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </div>
+                )}
 
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                   <input type="checkbox" checked={form.vat_included} onChange={e => set('vat_included', e.target.checked)} className="w-4 h-4 rounded accent-[#0d9488]" />
