@@ -2,6 +2,7 @@
 import CoinLoader from '@/components/CoinLoader'
 import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
+import BackLink from '@/components/BackLink'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, authHeaders, localDateStr } from '@/lib/supabase'
 import type { Investment, ExchangeRate } from '@/lib/supabase'
@@ -180,8 +181,8 @@ export default function InvestmentsPage() {
       <div className="app-main pb-32 page-enter">
         <div className="flex justify-between items-center px-5 pt-5 pb-4">
           <div>
-            <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>Finans</div>
-            <div className="text-xl font-extrabold mt-0.5">Yatirimlar</div>
+            <BackLink />
+            <div className="text-xl font-extrabold mt-0.5">Yatırımlar</div>
           </div>
           <div className="flex gap-2">
             <button onClick={updateRates} disabled={updatingRates}

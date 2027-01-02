@@ -110,3 +110,42 @@ export async function removeCardSpendFor(rec: { notes?: string | null; amount?: 
   if (error) throw new Error(error.message)
   await adjustStatement(tx.statement_id, -toTry(Number(tx.amount) || 0, tx.currency))
 }
+
+// ── Kartın sıradaki ödemesi ────────────────────────────────────────────────
+export type CardData = { cards: any[]; plans: any[]; ovr: any[]; stmts: any[]; pays: any[] }
+
+// Son ödeme günü geçtiyse sıradaki ödeme gelecek aydadır
+export function cardPeriod(dueDay: number, today = new Date()) {
+  const d = new Date(today.getFullYear(), today.getMonth() + (today.getDate() > dueDay ? 1 : 0), 1)
+  return { y: d.getFullYear(), m: d.getMonth() + 1, ad: d.toLocaleDateString('tr-TR', { month: 'long' }) }
+}
+
+// card yoksa yalnızca düzenli gider olarak girilmiş kart (plan) hesaplanır
+export function cardInfo(card: any | null, d: CardData, onlyPlan?: any) {
+  const link = linkCards(d.cards, d.plans)
+  const plan = onlyPlan || d.plans.find(p => card && link.get(p.id)?.id === card.id)
+  const dueDay = card?.due_day || plan?.payment_day || 31
+  const { y, m, ad } = cardPeriod(dueDay)
+  const stmtAt = (yy: number, mm: number) => card && d.stmts.find(s => s.card_id === card.id && s.period_year === yy && s.period_month === mm)
+  const next = new Date(y, m, 1)
+  const stmt = stmtAt(y, m), nextStmt = stmtAt(next.getFullYear(), next.getMonth() + 1)
+  const ovr = plan ? d.ovr.find(o => o.expense_id === plan.id && o.period_year === y && o.period_month === m) : null
+  const estimate = Number(plan?.amount) || 0
+  const amount = cardMonthAmount(estimate, ovr ? Number(ovr.amount) : null, stmt?.total_amount)
+  const recs = d.pays.filter(p => p.period_year === y && p.period_month === m && ((plan && p.expense_id === plan.id) || (card && p.notes === `cc_${card.id}`)))
+  const odenen = recs.reduce((s, p) => s + (Number(p.amount) || 0), 0)
+  const paid = recs.length > 0 ? odenen >= amount - 0.01 : stmt?.is_paid === true
+  // Girilmiş bir rakam yoksa tutar varsayılandır
+  const tahmini = !ovr && (Number(stmt?.total_amount) || 0) < estimate
+  return { ay: ad, y, m, dueDay, plan, stmt, nextStmt, ovr, estimate, amount, odenen, paid, tahmini, kalan: paid ? 0 : Math.max(0, amount - odenen) }
+}
+
+// Kartlar + karta bağlanmamış kart giderleri, tek liste
+export function cardRows(d: CardData) {
+  const link = linkCards(d.cards, d.plans)
+  return [
+    ...d.cards.map(c => ({ key: `c${c.id}`, card: c, info: cardInfo(c, d) })),
+    ...d.plans.filter(p => p.category === 'kk_odeme' && p.expense_type !== 'one_time' && !link.has(p.id))
+      .map(p => ({ key: `p${p.id}`, card: null, info: cardInfo(null, d, p) })),
+  ]
+}

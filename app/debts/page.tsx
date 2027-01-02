@@ -2,6 +2,7 @@
 import CoinLoader from '@/components/CoinLoader'
 import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
+import BackLink from '@/components/BackLink'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, localDateStr } from '@/lib/supabase'
 import { addProjectCollected } from '@/lib/cards'
@@ -277,7 +278,7 @@ export default function DebtsPage() {
       <div className="app-main pb-32 page-enter">
         <div className="flex justify-between items-center px-5 pt-5 pb-4">
           <div>
-            <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>Finans</div>
+            <BackLink />
             <div className="text-xl font-extrabold mt-0.5">Alacak & Verecek</div>
           </div>
         </div>

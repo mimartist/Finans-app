@@ -11,7 +11,8 @@ import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp
 import NotificationBell from '@/components/NotificationBell'
 import type { Account, Loan, RecurringExpense, ExchangeRate, DebtRecord, CreditCard } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
-import { linkCards, cardMonthAmount, isCardSpend, addCardSpend, setStatementTotal, removeCardSpendFor, addProjectCollected } from '@/lib/cards'
+import CardSheet from '@/components/CardSheet'
+import { cardRows, linkCards, cardMonthAmount, isCardSpend, addCardSpend, setStatementTotal, removeCardSpendFor, addProjectCollected } from '@/lib/cards'
 import Link from 'next/link'
 
 type PayRecord = { id: number; amount: number; date?: string; notes?: string }
@@ -88,7 +89,8 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const [recurring, setRecurring] = useState<RecurringExpense[]>([])
   const [creditCards, setCreditCards] = useState<CreditCard[]>([])
   // Bu yıl ve sonrası: aya özel tutarlar ve kart ekstreleri (plan hesabı için)
-  const [aySpecial, setAySpecial] = useState<{ ovr: any[]; stmts: any[] }>({ ovr: [], stmts: [] })
+  const [aySpecial, setAySpecial] = useState<{ ovr: any[]; stmts: any[]; pays: any[] }>({ ovr: [], stmts: [], pays: [] })
+  const [cardSheet, setCardSheet] = useState<{ card: any | null; plan?: any } | null>(null)
   const [rates, setRates] = useState<ExchangeRate | null>(null)
   const [loading, setLoading] = useState(true)
   const [investTotalTry, setInvestTotalTry] = useState(0)
@@ -137,7 +139,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       setAllAlacak([]); setRates(MOCK_RATES); setInvestTotalTry(85000); setHisseTry(52000); setFonTry(33000); setKriptoTry(22000)
       return { accs: MOCK_ACCOUNTS, lnsList: MOCK_LOANS, recList: MOCK_RECURRING }
     }
-    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs, cpRes, prjRes, ovrRes, stmRes] = await Promise.all([
+    const [{ data: acc }, { data: lns }, { data: rec }, { data: rt }, { data: snaps }, { data: recAlacak }, { data: cryptoSnaps }, { data: crds }, { data: invs }, tahs, cpRes, prjRes, ovrRes, stmRes, payRes] = await Promise.all([
       supabase.from('accounts').select('*').eq('is_active', true),
       supabase.from('loans').select('*').eq('is_active', true),
       supabase.from('recurring_expenses').select('*').eq('is_active', true).order('payment_day'),
@@ -153,8 +155,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
       supabase.from('projects').select('id, name, client'),
       supabase.from('recurring_expense_overrides').select('*').gte('period_year', new Date().getFullYear()),
       supabase.from('credit_card_statements').select('*').gte('period_year', new Date().getFullYear()),
+      supabase.from('recurring_payments').select('*').gte('period_year', new Date().getFullYear()).eq('is_paid', true),
     ])
-    setAySpecial({ ovr: ovrRes?.data || [], stmts: stmRes?.data || [] })
+    setAySpecial({ ovr: ovrRes?.data || [], stmts: stmRes?.data || [], pays: payRes?.data || [] })
     const ratesData = rt?.[0] || null
     setAccounts(acc || []); setLoans(lns || []); setRecurring(rec || []); setAllAlacak(recAlacak || []); setRates(ratesData); setCreditCards(crds || [])
     setTahsilatlar(tahs?.data || [])
@@ -577,7 +580,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
     const items: { id: string; name: string; amount: number; currency: string; kind: 'duzenli' | 'mevduat' | 'alacak'; day?: number; debtId?: number }[] = []
 
     // "Runway'e katma" işaretli düzenli alacaklar (belirsiz maaş) gelir sayılmaz;
-    // biriktikleri ay yine Para'da ve Bugün'de görünür
+    // biriktikleri ay yine Varlıklar'da ve Bugün'de görünür
     allAlacak.filter(d => d.is_recurring && (d as any).in_forecast !== false)
       .filter(d => { const e = (d as any).end_date; if (!e) return true; const ed = new Date(e); return new Date(y, mo - 1, 1) <= ed })
       .forEach(d => items.push({
@@ -1197,7 +1200,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
               {now.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })}
             </div>
             <h1 className="text-[22px] font-bold m-0" style={{ color: 'var(--text)' }}>
-              {view === 'para' ? 'Para' : view === 'plan' ? 'Plan' : `Merhaba ${authUser?.name ? authUser.name.split(' ')[0] : 'Atakan'}`}
+              {view === 'para' ? 'Varlıklar' : view === 'plan' ? 'Plan' : `Merhaba ${authUser?.name ? authUser.name.split(' ')[0] : 'Atakan'}`}
             </h1>
           </div>
           <div className="flex items-center gap-2">
@@ -1416,7 +1419,11 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
           const alacakList = allAlacak.filter(d => !d.is_recurring && !(d as any).project_id).map(d => ({ ...d, tl: toTry(d.amount, d.currency) })).sort((x, y) => y.tl - x.tl)
           const alacak = alacakList.reduce((s2, d) => s2 + d.tl, 0)
           const varlik = nakit + yatirim + alacak
-          const borc = totalDebtTry + digerOdenecekTry
+          const cardData = { cards: creditCards, plans: recurring.filter(x => x.category === 'kk_odeme'), ovr: aySpecial.ovr, stmts: aySpecial.stmts, pays: aySpecial.pays }
+          const kartlar = cardRows(cardData)
+          // Gelmiş ekstre gerçek borçtur; varsayılan tutar henüz borç değildir
+          const kartBorcu = kartlar.reduce((t, k) => t + (k.info.tahmini ? 0 : k.info.kalan), 0)
+          const borc = totalDebtTry + digerOdenecekTry + kartBorcu
           const pct = (v: number) => varlik > 0 ? `${(v / varlik * 100).toFixed(1)}%` : '0%'
           const Section = ({ title, total, color, href, children }: { title: string; total: string; color?: string; href?: string; children: React.ReactNode }) => (
             <>
@@ -1531,8 +1538,34 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 </Section>
               )}
 
+              <div className="flex justify-between items-center px-5 pt-3">
+                <h2 className="text-base font-bold m-0">Kredi kartları</h2>
+                <button onClick={() => setCardSheet({ card: null })} className="text-[14px] font-semibold" style={{ color: '#0f5f58', background: 'none', border: 'none', minHeight: 44, cursor: 'pointer' }}>+ Kart ekle</button>
+              </div>
+              <div className="mx-4 v2-card v2-list">
+                {kartlar.length === 0 && <div className="v2-line text-[14px]" style={{ color: 'var(--muted)' }}>Henüz kart yok</div>}
+                {kartlar.map(({ key, card, info }) => (
+                  <button key={key} onClick={() => setCardSheet({ card, plan: card ? undefined : info.plan })} className="v2-line w-full text-left"
+                    style={{ cursor: 'pointer', color: 'inherit' }}>
+                    <span className="min-w-0 block">
+                      <span className="text-[15px] font-semibold truncate block">{card ? card.name : info.plan.name}</span>
+                      <span className="text-[13px] truncate block" style={{ color: 'var(--muted)' }}>{info.dueDay} {info.ay} · {info.plan ? `her ay ${short(info.estimate)}` : 'varsayılan tutar yok'}</span>
+                    </span>
+                    <span className="text-right flex-shrink-0 flex items-center gap-2">
+                      <span>
+                        <span className="num text-[15px] font-semibold block">{short(info.paid ? info.amount : info.kalan)}</span>
+                        <span className="text-[12px] block" style={{ color: info.paid ? '#0f5f58' : 'var(--muted)' }}>{info.paid ? '✓ ödendi' : info.tahmini ? 'varsayılan' : info.odenen > 0 ? 'kalan' : 'ekstre'}</span>
+                      </span>
+                      <span aria-hidden="true" style={{ color: 'var(--muted)' }}>›</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {cardSheet && <CardSheet card={cardSheet.card} plan={cardSheet.plan} data={cardData} userId={userId} onClose={() => setCardSheet(null)} onSaved={reloadAll} />}
+
               <Section title="Borç" total={`−${short(borc)}`} color="#9a3412" href="/loans">
                 <Line name="Krediler" value={short(totalDebtTry)} sub={loans.map(l => l.name.replace(/ (Konut|Taşıt) Kredisi$/, '')).join(', ')} />
+                {kartBorcu > 0 && <Line name="Kredi kartı ekstreleri" value={short(kartBorcu)} sub="girilmiş ve ödenmemiş" />}
                 {digerOdenecekTry > 0 && <Line name="Firmalara" value={short(digerOdenecekTry)} sub={odenecekler.filter(o => !o.projectId).map(o => o.name.replace(/ kalan$/, '')).join(', ')} />}
               </Section>
 

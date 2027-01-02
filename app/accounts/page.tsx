@@ -2,6 +2,7 @@
 import CoinLoader from '@/components/CoinLoader'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import BackLink from '@/components/BackLink'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, isDemo, localDateStr, depositGain, daysToMaturity } from '@/lib/supabase'
 import type { Account, ExchangeRate, DebtRecord, Investment } from '@/lib/supabase'
@@ -359,7 +360,7 @@ export default function AccountsPage() {
         {/* Header */}
         <div className="flex justify-between items-center px-5 pt-6 pb-4">
           <div>
-            <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>Finans</div>
+            <BackLink />
             <div className="text-xl font-extrabold" style={{ color: 'var(--text)' }}>Hesaplar</div>
           </div>
         </div>

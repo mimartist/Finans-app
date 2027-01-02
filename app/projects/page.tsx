@@ -1,6 +1,7 @@
 'use client'
 import CoinLoader from '@/components/CoinLoader'
 import { useEffect, useState } from 'react'
+import BackLink from '@/components/BackLink'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, localDateStr } from '@/lib/supabase'
 import { IconCheck } from '@/components/Icons'
@@ -213,7 +214,7 @@ export default function ProjectsPage() {
       <div className="app-main pb-32 page-enter">
         <div className="flex justify-between items-center px-5 pt-6 pb-4">
           <div>
-            <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>Finans</div>
+            <BackLink />
             <div className="text-xl font-extrabold" style={{ color: 'var(--text)' }}>Projeler</div>
           </div>
           <button onClick={openAdd} className="text-[12px] font-semibold px-3 py-1.5 rounded-xl" style={{ background: 'var(--accent)', color: '#fff' }}>+ Proje</button>

@@ -8,12 +8,12 @@ import { IconHome, IconWallet, IconTrendUp, IconPlus, IconSettings } from './Ico
 const NAVY = '#1e3a5f'
 const MUTED = '#5b6170'
 
-// Para sekmesi, ayrıntı sayfalarında da seçili görünür
+// Varlıklar sekmesi, ayrıntı sayfalarında da seçili görünür
 const PARA_ROUTES = ['/para', '/accounts', '/investments', '/debts', '/loans', '/recurring', '/projects']
 
 const TABS = [
   { href: '/', label: 'Bugün', Icon: IconHome, slot: 0 },
-  { href: '/para', label: 'Para', Icon: IconWallet, slot: 1 },
+  { href: '/para', label: 'Varlıklar', Icon: IconWallet, slot: 1 },
   { href: '/plan', label: 'Plan', Icon: IconTrendUp, slot: 3 },
   { href: '/settings', label: 'Ayarlar', Icon: IconSettings, slot: 4 },
 ]
