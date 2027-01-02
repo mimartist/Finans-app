@@ -165,7 +165,7 @@ export function createMockClient(): any {
       signUp: async () => ({ data: { session, user }, error: null }),
       signOut: async () => ({ error: null }),
       resetPasswordForEmail: async () => ({ data: {}, error: null }),
-      updateUser: async () => ({ data: { user }, error: null }),
+      updateUser: async (p: any) => { Object.assign(user, { user_metadata: { ...(user as any).user_metadata, ...p?.data } }); return { data: { user }, error: null } },
     },
   }
 }

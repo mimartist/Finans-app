@@ -11,6 +11,7 @@ import { getCatIcon, IconWallet, IconPieChart, IconTarget, IconBank, IconTrendUp
 import NotificationBell from '@/components/NotificationBell'
 import type { Account, Loan, RecurringExpense, ExchangeRate, DebtRecord, CreditCard } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
+import { readDefaultAccount, saveDefaultAccount, pickDefaultAccount } from '@/lib/defaultAccount'
 import CardSheet from '@/components/CardSheet'
 import { cardRows, linkCards, cardMonthAmount, isCardSpend, addCardSpend, setStatementTotal, removeCardSpendFor, addProjectCollected } from '@/lib/cards'
 import Link from 'next/link'
@@ -123,6 +124,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const [checkpoints, setCheckpoints] = useState<{ id: number; check_date: string; target_amount: number; actual_amount: number | null; actual_date: string | null; note: string | null }[]>([])
   const [cpOpen, setCpOpen] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
+  const [savedAccountId, setSavedAccountId] = useState<number | null>(null)   // ödemelerde varsayılan hesap
   const [authUser, setAuthUser] = useState<{ name: string; avatarUrl: string } | null>(null)
 
   const isCurrent = sameMonth(selectedMonth, currentMonth)
@@ -408,6 +410,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUserId(session?.user?.id ?? null)
+      setSavedAccountId(readDefaultAccount(session?.user))
       if (session?.user) {
         setAuthUser({
           name: session.user.user_metadata?.full_name || '',
@@ -798,7 +801,13 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
         return { name: d.toLocaleDateString('tr-TR', { month: 'short' }), tutar: Math.round(monthlyTotalAll) }
       })
 
-  const defaultAccountId = () => accounts.find(a => /garanti/i.test(a.bank || ''))?.id ?? accounts[0]?.id ?? null
+  const defaultAccountId = () => pickDefaultAccount(accounts, savedAccountId)
+  const makeDefaultAccount = async (id: number) => {
+    const onceki = savedAccountId
+    setSavedAccountId(id)
+    const err = await saveDefaultAccount(id)
+    if (err) { setSavedAccountId(onceki); alert('Varsayılan hesap kaydedilemedi: ' + err) }
+  }
 
   const [payModal, setPayModal] = useState<PaymentItem | null>(null)
   const [payAccountId, setPayAccountId] = useState<number | null>(null)
@@ -2101,8 +2110,11 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                 <div className="mb-4">
                   <label className="text-[11px] uppercase tracking-wide mb-1.5 block font-medium" style={{ color: 'var(--muted)' }}>Hangi hesaptan?</label>
                   <select value={payAccountId || ''} onChange={e => setPayAccountId(Number(e.target.value))} className="input">
-                    {accounts.map(a => <option key={a.id} value={a.id}>{a.name} — {fmt(a.balance, a.currency)}</option>)}
+                    {accounts.map(a => <option key={a.id} value={a.id}>{a.name} — {fmt(a.balance, a.currency)}{a.id === defaultAccountId() ? ' ★' : ''}</option>)}
                   </select>
+                  {payAccountId === defaultAccountId()
+                    ? <div className="text-[12px] mt-1.5" style={{ color: 'var(--muted)' }}>★ Varsayılan hesap</div>
+                    : payAccountId && <button onClick={() => makeDefaultAccount(payAccountId)} className="text-[13px] font-semibold" style={{ color: '#0f5f58', background: 'none', border: 'none', padding: 0, minHeight: 40, cursor: 'pointer' }}>☆ Bunu varsayılan yap</button>}
                 </div>
               )}
               {payMethod === 'kredi_karti' && (

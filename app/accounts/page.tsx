@@ -2,6 +2,7 @@
 import CoinLoader from '@/components/CoinLoader'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import { readDefaultAccount, saveDefaultAccount, pickDefaultAccount } from '@/lib/defaultAccount'
 import BackLink from '@/components/BackLink'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, isDemo, localDateStr, depositGain, daysToMaturity } from '@/lib/supabase'
@@ -70,6 +71,15 @@ export default function AccountsPage() {
   const [loading, setLoading] = useState(true)
   const [expandedBanks, setExpandedBanks] = useState<Set<string>>(new Set())
   const [userId, setUserId] = useState<string | null>(null)
+  const [savedAccountId, setSavedAccountId] = useState<number | null>(null)
+  const defaultAccId = pickDefaultAccount(accounts, savedAccountId)
+
+  const makeDefaultAccount = async (id: number) => {
+    const onceki = savedAccountId
+    setSavedAccountId(id)
+    const err = await saveDefaultAccount(id)
+    if (err) { setSavedAccountId(onceki); alert('Varsayılan hesap kaydedilemedi: ' + err) }
+  }
 
   // Investment edit/delete state
   const [editInv, setEditInv] = useState<InvestmentWithSnapshot | null>(null)
@@ -143,6 +153,7 @@ export default function AccountsPage() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUserId(session?.user?.id ?? null)
+      setSavedAccountId(readDefaultAccount(session?.user))
     })
     loadData()
   }, [])
@@ -509,7 +520,7 @@ export default function AccountsPage() {
                               </span>
                             </div>
                             <div className="flex-1 min-w-0">
-                              <div className="text-[12px] font-medium truncate" style={{ color: 'var(--text)' }}>{a.name}</div>
+                              <div className="text-[12px] font-medium truncate" style={{ color: 'var(--text)' }}>{a.name}{a.id === defaultAccId && <span className="text-[11px] font-semibold" style={{ color: '#0f5f58' }}> ★ varsayılan</span>}</div>
                               <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
                                 {a.type === 'vadeli' ? (() => {
                                   // Vadeli hesapta vade tarihi, kalan gün ve faiz oranı
@@ -623,6 +634,9 @@ export default function AccountsPage() {
               </div>
               <button onClick={handleAccSave} disabled={accSaving || !accForm.name || !accForm.bank}
                 className="btn-primary w-full mt-4 py-3">{accSaving ? 'Kaydediliyor...' : editAcc ? 'Güncelle' : 'Ekle'}</button>
+              {editAcc && (editAcc.id === defaultAccId
+                ? <div className="text-[13px] text-center mt-3" style={{ color: 'var(--muted)' }}>★ Ödemelerde varsayılan hesap</div>
+                : <button onClick={() => makeDefaultAccount(editAcc.id)} className="btn-outline w-full mt-2 py-3 text-sm">☆ Ödemelerde varsayılan yap</button>)}
               {editAcc && !accDeleteConfirm && (
                 <button onClick={() => setAccDeleteConfirm(true)} className="w-full mt-2 py-2.5 text-sm font-medium" style={{ color: '#e5484d', background: 'transparent', border: 'none', cursor: 'pointer' }}>Hesabı Sil</button>
               )}
