@@ -280,6 +280,14 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
     // o ayın kalemleri "bugün" diye bildirilmemeli
     if (isCurrentMonth) setCurrentPayments(monthItems)
 
+    // Kartın bu ayki ekstresi girildiyse önceki ayın borcu onun içindedir
+    // (banka kalanı yeni ekstreye devreder); "gecikmiş" diye ikinci kez çıkmasın.
+    const ekstresiGirilmis = (r: RecurringExpense) => {
+      const c: any = cardOf.get(r.id)
+      const st = c && ccStatements.find((s: any) => s.card_id === c.id)
+      return r.category === 'kk_odeme' && (!!overrideFor(r.id) || (Number(st?.total_amount) || 0) >= Math.max(1, r.amount))
+    }
+
     // Load past unpaid payments (only when viewing current month)
     if (isCurrentMonth && !isDemo) (async () => {
       const pastItems: PastUnpaidItem[] = []
@@ -337,7 +345,9 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
 
         recList.filter(r => {
           if (!r.payment_day || r.category === 'nakit') return false
-          if (r.expense_type === 'one_time') return false
+          if (r.expense_type === 'one_time' || ekstresiGirilmis(r)) return false
+          // Daha eski kart ayları da sonraki ekstreye devretmiştir: en fazla son ay
+          if (r.category === 'kk_odeme' && i > 1) return false
           if (r.end_date) { const end = new Date(r.end_date); if (new Date(pm.year, pm.month - 1, 1) > end) return false }
           const createdAt = (r as any).created_at ? new Date((r as any).created_at) : null
           if (createdAt && createdAt > monthEnd) return false

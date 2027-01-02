@@ -30,6 +30,7 @@ export default function LoansPage() {
   const [statements, setStatements] = useState<CreditCardStatement[]>([])
   const [plans, setPlans] = useState<any[]>([])        // kk_odeme giderleri: kartların aylık tahmini
   const [overrides, setOverrides] = useState<any[]>([]) // bu ay için girilen tutarlar
+  const [kkPays, setKkPays] = useState<any[]>([])       // bu yıl ve sonrası ödemeler (kart dönemi için)
   const [transactions, setTransactions] = useState<CreditCardTransaction[]>([])
   const [eurTry, setEurTry] = useState<number>(0)
   const [usdTry, setUsdTry] = useState<number>(0)
@@ -59,7 +60,7 @@ export default function LoansPage() {
 
   async function load() {
     const now = new Date()
-    const [{ data: lns }, { data: crd }, { data: stm }, { data: rates }, { data: txs }, { data: paidThisMonth }, { data: kk }, ovr] = await Promise.all([
+    const [{ data: lns }, { data: crd }, { data: stm }, { data: rates }, { data: txs }, { data: paidThisMonth }, { data: kk }, ovr, { data: yearPays }] = await Promise.all([
       supabase.from('loans').select('*').eq('is_active', true).order('monthly_payment', { ascending: false }),
       supabase.from('credit_cards').select('*').eq('is_active', true),
       supabase.from('credit_card_statements').select('*').gte('period_year', now.getFullYear()),
@@ -67,9 +68,10 @@ export default function LoansPage() {
       supabase.from('credit_card_transactions').select('*').order('transaction_date', { ascending: false }),
       supabase.from('recurring_payments').select('*').eq('period_year', now.getFullYear()).eq('period_month', now.getMonth() + 1).eq('is_paid', true),
       supabase.from('recurring_expenses').select('*').eq('is_active', true).eq('category', 'kk_odeme'),
-      supabase.from('recurring_expense_overrides').select('*').eq('period_year', now.getFullYear()).eq('period_month', now.getMonth() + 1),
+      supabase.from('recurring_expense_overrides').select('*').gte('period_year', now.getFullYear()),
+      supabase.from('recurring_payments').select('*').gte('period_year', now.getFullYear()).eq('is_paid', true),
     ])
-    setPlans(kk || []); setOverrides(ovr?.data || [])
+    setKkPays(yearPays || []); setPlans(kk || []); setOverrides(ovr?.data || [])
     setLoans(lns || []); setCards(crd || []); setStatements(stm || []); setTransactions(txs || [])
     setPaidLoans(paidThisMonth || [])
     if (rates?.[0]?.eur_try) setEurTry(rates[0].eur_try)
@@ -94,21 +96,27 @@ export default function LoansPage() {
   const totalRemaining = loans.reduce((s, l) => s + toTry(l, l.remaining_amount || 0), 0)
   // Kart ↔ aylık plan. Bugün ve Plan ekranlarıyla aynı hesap (lib/cards.ts)
   const planOf = linkCards(cards, plans)
+  // Kartın sıradaki ödeme ayı: bu ayın son ödeme günü geçtiyse gelecek ay
+  const cardPeriod = (dueDay: number) => {
+    const d = new Date(nowD.getFullYear(), nowD.getMonth() + (nowD.getDate() > dueDay ? 1 : 0), 1)
+    return { y: d.getFullYear(), m: d.getMonth() + 1 }
+  }
+  const ayAdi = (y: number, m: number) => new Date(y, m - 1, 1).toLocaleDateString('tr-TR', { month: 'long' })
   const cardInfo = (card: CreditCard) => {
     const plan = plans.find(p => planOf.get(p.id)?.id === card.id)
     const ay = (s: any, y: number, m: number) => s.card_id === card.id && s.period_year === y && s.period_month === m
-    const y = nowD.getFullYear(), m = nowD.getMonth() + 1
+    const { y, m } = cardPeriod(card.due_day || 31)
     const stmt = statements.find(s => ay(s, y, m))
     const next = new Date(y, m, 1)
     const nextStmt = statements.find(s => ay(s, next.getFullYear(), next.getMonth() + 1))
-    const ovr = plan ? overrides.find(o => o.expense_id === plan.id) : null
+    const ovr = plan ? overrides.find(o => o.expense_id === plan.id && o.period_year === y && o.period_month === m) : null
     const amount = cardMonthAmount(Number(plan?.amount) || 0, ovr ? Number(ovr.amount) : null, stmt?.total_amount)
-    const recs = paidLoans.filter(p => (plan && p.expense_id === plan.id) || p.notes === `cc_${card.id}`)
+    const recs = kkPays.filter(p => p.period_year === y && p.period_month === m).filter(p => (plan && p.expense_id === plan.id) || p.notes === `cc_${card.id}`)
     const odenen = recs.reduce((s, p) => s + (Number(p.amount) || 0), 0)
     const paid = recs.length > 0 ? odenen >= amount - 0.01 : stmt?.is_paid === true
     // Girilmiş bir rakam yoksa gösterilen tutar tahmindir
     const tahmini = !ovr && (stmt?.total_amount || 0) < (Number(plan?.amount) || 0)
-    return { plan, stmt, nextStmt, ovr, amount, odenen, paid, tahmini }
+    return { ay: ayAdi(y, m), plan, stmt, nextStmt, ovr, amount, odenen, paid, tahmini }
   }
   const totalKK = cards.reduce((s, c) => s + cardInfo(c).amount, 0)
 
@@ -227,7 +235,7 @@ export default function LoansPage() {
       // Bu ayın borcu yalnızca değiştirildiyse yazılır
       const spending = parseFloat(cardForm.current_spending)
       if (cardId && !isNaN(spending) && spending >= 0 && !(before && !before.tahmini && before.amount === spending)) {
-        const year = nowD.getFullYear(), month = nowD.getMonth() + 1
+        const { y: year, m: month } = cardPeriod(dueDay)
         await setStatementTotal(cardId, year, month, spending, userId)
         if (plan) {
           const { error } = await supabase.from('recurring_expense_overrides').upsert({
@@ -503,7 +511,7 @@ export default function LoansPage() {
 
         {totalKK > 0 && (
           <div className="mx-4 mb-2 glass px-4 py-3 flex items-center justify-between">
-            <div className="text-sm font-semibold">Bu Ay Toplam KK</div>
+            <div className="text-sm font-semibold">Sıradaki kart ödemeleri</div>
             <div className="mono text-base font-bold amt-amber">{fmt(totalKK)}</div>
           </div>
         )}
@@ -529,10 +537,10 @@ export default function LoansPage() {
                   </div>
                   <div className="flex-1">
                     <div className="text-sm font-medium">{card.name}</div>
-                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>Ekstre günü {card.statement_day} · son ödeme {card.due_day}</div>
+                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>Ekstre günü {card.statement_day} · son ödeme {card.due_day} {info.ay}</div>
                     <div className="text-[11px] mt-0.5" style={{ color: info.plan ? 'var(--muted)' : '#b45309' }}>
                       {info.plan ? `Planda ayda ${fmt(info.plan.amount)}` : 'Aylık tahmin yok, Plan\'a girmiyor'}
-                      {(info.nextStmt?.total_amount || 0) > 0 && ` · gelecek ay şimdiden ${fmt(info.nextStmt!.total_amount)}`}
+                      {(info.nextStmt?.total_amount || 0) > 0 && ` · sonraki ay şimdiden ${fmt(info.nextStmt!.total_amount)}`}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -767,7 +775,7 @@ export default function LoansPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: '#d97706' }}>Bu Ay Ödenecek Borç</label>
+                  <label className="text-[11px] uppercase tracking-wide mb-1 block" style={{ color: '#d97706' }}>{(() => { const g = parseInt(cardForm.due_day); if (!g) return 'Sıradaki ekstre borcu'; const p = cardPeriod(g); return `${g} ${ayAdi(p.y, p.m)} ekstre borcu` })()}</label>
                   <input value={cardForm.current_spending} onChange={e => setCardForm(f => ({ ...f, current_spending: e.target.value }))} type="number" placeholder="Ekstre gelmediyse boş bırak" className="input mono" style={{ borderColor: 'rgba(217,119,6,0.3)' }} />
                   <div className="text-[10px] mt-1" style={{ color: 'var(--muted)' }}>Boşsa aylık tahmin kullanılır.</div>
                 </div>
