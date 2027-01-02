@@ -1,4 +1,5 @@
 'use client'
+import CoinLoader from '@/components/CoinLoader'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
 import { supabase, fmt, daysUntil, daysUntilLabel } from '@/lib/supabase'
@@ -174,7 +175,7 @@ export default function RecurringPage() {
     return null
   }
 
-  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
+  if (loading) return <CoinLoader />
 
   return (
     <div className="app-layout">

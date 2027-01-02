@@ -1,4 +1,5 @@
 'use client'
+import CoinLoader from '@/components/CoinLoader'
 import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
@@ -314,7 +315,7 @@ export default function LoansPage() {
 
   const catLabel = (val: string) => EXPENSE_CATEGORIES.find(c => c.value === val)
 
-  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
+  if (loading) return <CoinLoader />
 
   return (
     <div className="app-layout">

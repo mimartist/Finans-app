@@ -1,4 +1,5 @@
 'use client'
+import CoinLoader from '@/components/CoinLoader'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
@@ -348,11 +349,7 @@ export default function AccountsPage() {
     { key: 'alacak', label: 'Alacak/Borç', Icon: IconArrowsExchange },
   ]
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>
-      <div className="text-sm font-medium">Yükleniyor...</div>
-    </div>
-  )
+  if (loading) return <CoinLoader />
 
   return (
     <div className="app-layout">

@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import AnimatedNumber from '@/components/AnimatedNumber'
+import CoinLoader from '@/components/CoinLoader'
 import BalanceChart from '@/components/BalanceChart'
 import Donut from '@/components/Donut'
 import BottomNav from '@/components/BottomNav'
@@ -1023,14 +1024,7 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
   const greeting = hour < 12 ? 'Gunaydin' : hour < 18 ? 'Iyi Gunler' : 'Iyi Aksamlar'
   const selMonthShort = MONTH_NAMES[selectedMonth.month - 1].substring(0, 3)
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>
-      <div className="flex flex-col items-center gap-3">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-extrabold text-white" style={{ background: 'linear-gradient(135deg, #2b2d6e, #4a4db0)' }}>F</div>
-        <div className="text-sm font-medium">Yükleniyor...</div>
-      </div>
-    </div>
-  )
+  if (loading) return <CoinLoader />
 
   const renderPaymentItem = (p: PaymentItem) => {
     const isUrgent = isCurrent && !p.paid && !p.overdue && p.days <= 3
@@ -1503,6 +1497,69 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
                   {checkpoints.length > 0 && <span><b style={{ color: '#0f766e' }}>◇</b> kontrol noktası</span>}
                 </div>
               </div>
+
+              {(() => {
+                const ayBasi = `${currentMonth.year}-${String(currentMonth.month).padStart(2, '0')}-01`
+                const son = monthOffset(currentMonth, N - 1)
+                const sonGun = `${son.year}-${String(son.month).padStart(2, '0')}-31`
+                const tl = (d: DebtRecord) => toTry(d.amount, d.currency)
+                const sum = (a: DebtRecord[]) => a.reduce((t, d) => t + tl(d), 0)
+                const duzenli = allAlacak.filter(d => d.is_recurring && (d as any).in_forecast !== false)
+                const disari = allAlacak.filter(d => d.is_recurring && (d as any).in_forecast === false)
+                const tekDahil = allAlacak.filter(d => !d.is_recurring && d.due_date && d.due_date >= ayBasi && d.due_date <= sonGun)
+                const tarihsiz = allAlacak.filter(d => !d.is_recurring && !d.due_date)
+                const gecmis = allAlacak.filter(d => !d.is_recurring && d.due_date && d.due_date < ayBasi)
+                const sonra = allAlacak.filter(d => !d.is_recurring && d.due_date && d.due_date > sonGun)
+                let tekGider = 0
+                for (let i = 0; i < N; i++) { const m = monthOffset(currentMonth, i); tekGider += oneTimeForMonth(m.year, m.month) }
+                const bitis = (d: DebtRecord) => { const e = (d as any).end_date as string | undefined; return e ? ` · ${new Date(e).toLocaleDateString('tr-TR', { month: 'short', year: 'numeric' })}'e kadar` : '' }
+                const isimler = (a: DebtRecord[]) => Array.from(new Set(a.map(d => d.person_name))).slice(0, 3).join(', ') + (new Set(a.map(d => d.person_name)).size > 3 ? '…' : '')
+                const brut = netRate / (1 - num(simStopaj) / 100)
+                const dahil: [string, string, string][] = [
+                  ['Başlangıç parası', 'vadesiz, mevduat, fon, hisse, döviz', short(cashTry + investTry)],
+                  ['Kredi ve düzenli giderler', 'bitenler bittiği ay düşer', `${short(monthlyObligation(currentMonth.year, currentMonth.month))}/ay`],
+                  ...(tekGider > 0 ? [['Tek seferlik ödemeler', '2 yıl içinde tarihi olanlar', short(tekGider)] as [string, string, string]] : []),
+                  ...duzenli.map(d => [d.person_name, `her ay${bitis(d)}`, `+${short(tl(d))}/ay`] as [string, string, string]),
+                  ...(tekDahil.length ? [['Tarihi belli alacaklar', isimler(tekDahil), `+${short(sum(tekDahil))}`] as [string, string, string]] : []),
+                  ['Mevduat faizi', `her ay ${simRateDrop} puan düşer, en az %15`, `%${brut.toFixed(0)}`],
+                  ...(fonTry > 0 ? [['Fon getirisi', `aylık %${simFonAylik}`, ''] as [string, string, string]] : []),
+                  ...(planGelir > 0 ? [['Yeni iş kârı', 'yukarıda seçtiğin', `+${short(planGelir)}/ay`] as [string, string, string]] : []),
+                ]
+                const haric: [string, string, string][] = [
+                  ...disari.map(d => [d.person_name, 'belirsiz, hesaba katılmıyor', `${short(tl(d))}/ay`] as [string, string, string]),
+                  ...(tarihsiz.length ? [['Tarihi olmayan alacaklar', isimler(tarihsiz), short(sum(tarihsiz))] as [string, string, string]] : []),
+                  ...(gecmis.length ? [['Vadesi geçmiş alacaklar', isimler(gecmis), short(sum(gecmis))] as [string, string, string]] : []),
+                  ...(sonra.length ? [['2 yıldan sonraki alacaklar', isimler(sonra), short(sum(sonra))] as [string, string, string]] : []),
+                  ...(planGelir === 0 ? [['Yeni iş', 'yukarıdan seçersen eklenir', ''] as [string, string, string]] : []),
+                  ...(num(simInflation) === 0 ? [['Zam / enflasyon', 'giderler bugünkü gibi kalır', ''] as [string, string, string]] : []),
+                ]
+                const Row = ({ r, ok }: { r: [string, string, string]; ok: boolean }) => (
+                  <div className="flex items-start gap-2.5 py-2">
+                    <span className="v2-chk" style={{ background: ok ? '#e6f2f0' : '#f3f3f1', color: ok ? '#0f766e' : '#9aa0aa' }}>{ok ? '✓' : '–'}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[14px] font-semibold" style={{ color: ok ? 'var(--text)' : 'var(--muted)' }}>{r[0]}</div>
+                      {r[1] && <div className="text-[12px] truncate" style={{ color: 'var(--muted)' }}>{r[1]}</div>}
+                    </div>
+                    {r[2] && <div className="num text-[13px] font-semibold whitespace-nowrap" style={{ color: ok ? 'var(--text)' : '#9aa0aa', textDecoration: ok ? undefined : 'line-through' }}>{r[2]}</div>}
+                  </div>
+                )
+                return (
+                  <>
+                    <div className="px-5 pt-6 pb-2">
+                      <h2 className="text-base font-bold m-0">Hesapta ne var?</h2>
+                      <div className="text-[13px]" style={{ color: 'var(--muted)' }}>Grafik sadece yeşil tikli kalemlerle çiziliyor</div>
+                    </div>
+                    <div className="mx-4 v2-card px-4 py-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wide pt-2" style={{ color: '#0f766e' }}>Dahil</div>
+                      {dahil.map(r => <Row key={'d' + r[0]} r={r} ok />)}
+                      {haric.length > 0 && <>
+                        <div className="text-[11px] font-bold uppercase tracking-wide pt-3 mt-1" style={{ color: '#9aa0aa', borderTop: '1px solid var(--border)' }}>Dahil değil</div>
+                        {haric.map(r => <Row key={'h' + r[0]} r={r} ok={false} />)}
+                      </>}
+                    </div>
+                  </>
+                )
+              })()}
 
               {checkpoints.length > 0 && (
                 <>

@@ -1,4 +1,5 @@
 'use client'
+import CoinLoader from '@/components/CoinLoader'
 import { IconEdit, IconTrash } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import BottomNav from '@/components/BottomNav'
@@ -170,7 +171,7 @@ export default function InvestmentsPage() {
 
   const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }))
 
-  if (loading) return <div className="flex items-center justify-center h-screen" style={{ color: 'var(--muted)' }}>Yükleniyor...</div>
+  if (loading) return <CoinLoader />
 
   return (
     <div className="app-layout">

@@ -773,3 +773,24 @@ button:not(:disabled):active { transform: scale(0.97); }
 .dn-legend-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .dn-dot { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { .dn-seg { animation: none; opacity: 1; } }
+
+/* Plan: hesapta ne var */
+.v2-chk { width: 22px; height: 22px; border-radius: 999px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; margin-top: 1px; }
+
+/* Yükleme: madeni para */
+.coin-stage { position: relative; width: 72px; height: 104px; perspective: 400px; }
+.coin-jump { position: absolute; left: 0; top: 0; animation: coinJump 1.4s cubic-bezier(.35,0,.65,1) infinite; }
+.coin { position: relative; width: 72px; height: 72px; transform-style: preserve-3d; animation: coinSpin 1.4s linear infinite; }
+.coin-face { position: absolute; inset: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 34px; color: #7a5a12; backface-visibility: hidden;
+  background: radial-gradient(circle at 35% 30%, #fff3c4 0%, #f5c84c 38%, #d9a21f 70%, #b07d10 100%);
+  box-shadow: inset 0 0 0 4px #e8b93a, inset 0 0 0 6px #b98514, 0 2px 0 #9c6f0e; text-shadow: 0 1px 0 #ffe9a3; }
+.coin-back { transform: rotateY(180deg); }
+.coin-shadow { position: absolute; left: 14px; bottom: 0; width: 44px; height: 8px; border-radius: 50%; background: rgba(22,24,29,.18);
+  animation: coinShadow 1.4s cubic-bezier(.35,0,.65,1) infinite; }
+.coin-dots::after { content: ''; animation: coinDots 1.2s steps(4) infinite; }
+@keyframes coinSpin { to { transform: rotateY(360deg); } }
+@keyframes coinJump { 0%,100% { transform: translateY(24px); } 50% { transform: translateY(0); } }
+@keyframes coinShadow { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.6); opacity: .5; } }
+@keyframes coinDots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
+@media (prefers-reduced-motion: reduce) { .coin, .coin-jump, .coin-shadow { animation: none; } .coin-jump { transform: translateY(12px); } }
