@@ -1540,7 +1540,10 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
 
               <div className="flex justify-between items-center px-5 pt-3">
                 <h2 className="text-base font-bold m-0">Kredi kartları</h2>
-                <button onClick={() => setCardSheet({ card: null })} className="text-[14px] font-semibold" style={{ color: '#0f5f58', background: 'none', border: 'none', minHeight: 44, cursor: 'pointer' }}>+ Kart ekle</button>
+                <div className="flex items-center gap-3">
+                  {kartBorcu > 0 && <span className="num text-[15px] font-semibold" style={{ color: '#9a3412' }}>−{short(kartBorcu)}</span>}
+                  <button onClick={() => setCardSheet({ card: null })} className="text-[13px] font-semibold" style={{ color: '#0f5f58', background: 'none', border: 'none', minHeight: 44, cursor: 'pointer' }}>+ Kart ekle</button>
+                </div>
               </div>
               <div className="mx-4 v2-card v2-list">
                 {kartlar.length === 0 && <div className="v2-line text-[14px]" style={{ color: 'var(--muted)' }}>Henüz kart yok</div>}
@@ -1563,9 +1566,12 @@ export default function Dashboard({ view = 'bugun' }: { view?: DashboardView }) 
               </div>
               {cardSheet && <CardSheet card={cardSheet.card} plan={cardSheet.plan} data={cardData} userId={userId} onClose={() => setCardSheet(null)} onSaved={reloadAll} />}
 
-              <Section title="Borç" total={`−${short(borc)}`} color="#9a3412" href="/loans">
-                <Line name="Krediler" value={short(totalDebtTry)} sub={loans.map(l => l.name.replace(/ (Konut|Taşıt) Kredisi$/, '')).join(', ')} />
-                {kartBorcu > 0 && <Line name="Kredi kartı ekstreleri" value={short(kartBorcu)} sub="girilmiş ve ödenmemiş" />}
+              {/* Kart borcu yukarıda; burada tekrar yazılmaz. Üstteki Borç = kartlar + bu bölüm */}
+              <Section title={digerOdenecekTry > 0 ? 'Krediler ve firmalar' : 'Krediler'} total={`−${short(borc - kartBorcu)}`} color="#9a3412" href="/loans">
+                {[...loans].sort((x, y) => toTry(y.remaining_amount || 0, y.currency) - toTry(x.remaining_amount || 0, x.currency)).map(l => (
+                  <Line key={l.id} name={l.name} value={short(toTry(l.remaining_amount || 0, l.currency))}
+                    sub={`Ayda ${short(toTry(l.monthly_payment, l.currency))}${l.end_date ? ` · ${new Date(l.end_date).toLocaleDateString('tr-TR', { month: 'short', year: 'numeric' })} biter` : ''}`} />
+                ))}
                 {digerOdenecekTry > 0 && <Line name="Firmalara" value={short(digerOdenecekTry)} sub={odenecekler.filter(o => !o.projectId).map(o => o.name.replace(/ kalan$/, '')).join(', ')} />}
               </Section>
 
